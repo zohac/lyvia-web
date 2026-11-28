@@ -4,23 +4,21 @@
       Paramètres de paiement
     </h2>
 
-    <div
+    <AtomsDsErrorState
       v-if="errorMessage"
-      class="rounded-[var(--radius-lg)] border border-[color:var(--color-error)] bg-[color:var(--color-surface-card)] p-6"
-    >
-      <p class="text-sm text-[color:var(--color-error)]">
-        {{ errorMessage }}
-      </p>
-      <button
-        class="mt-4 underline"
-        @click="load()"
-      >
-        Réessayer
-      </button>
-    </div>
+      role="alert"
+      :message="errorMessage"
+      @retry="load()"
+    />
 
+    <!--
+      La carte reste rendue quand une MUTATION échoue : un 409 « déjà déclarée »
+      ne doit pas escamoter la date de la déclaration en cours. Elle est en
+      revanche masquée quand la LECTURE a échoué (`stateLoaded` faux) : une case
+      décochée affirmerait « pas de déclaration » alors qu'on l'ignore.
+    -->
     <UCard
-      v-else
+      v-if="stateLoaded || loading"
       class="max-w-2xl bg-[color:var(--color-surface-card)]"
     >
       <div class="space-y-4">
@@ -32,26 +30,39 @@
             id="vat-franchise-notice"
             class="mt-1 text-[13px] text-[color:var(--color-text-secondary)]"
           >
-            Cochez cette case pour déclarer que vous êtes en franchise en base de TVA.
             Cette déclaration vous engage ; Keova ne la vérifie pas.
           </p>
         </div>
 
-        <UCheckbox
-          :model-value="active"
-          :disabled="loading || saving"
-          :label="engagementLabel"
-          aria-describedby="vat-franchise-notice"
-          @update:model-value="onToggle"
-        />
-
+        <!--
+          Tant que l'état n'est pas lu, aucune case n'est rendue : une case
+          décochée dirait « pas de déclaration » à une praticienne qui l'a
+          déclarée. Le rendu serveur n'a donc pas encore la case.
+        -->
         <p
-          v-if="active && declaredAt"
+          v-if="loading && !stateLoaded"
           class="text-[13px] text-[color:var(--color-text-secondary)]"
-          data-testid="vat-declared-at"
         >
-          Déclaration active depuis le {{ formatDate(declaredAt) }}.
+          Chargement de votre déclaration…
         </p>
+
+        <template v-else>
+          <UCheckbox
+            :model-value="active"
+            :disabled="loading || saving"
+            :label="engagementLabel"
+            aria-describedby="vat-franchise-notice"
+            @update:model-value="onToggle"
+          />
+
+          <p
+            v-if="active && declaredAt"
+            class="text-[13px] text-[color:var(--color-text-secondary)]"
+            data-testid="vat-declared-at"
+          >
+            Déclaration active depuis le {{ formatVatDeclaredAt(declaredAt) }}.
+          </p>
+        </template>
       </div>
     </UCard>
   </div>
@@ -59,7 +70,9 @@
 
 <script setup lang="ts">
 import { onMounted } from 'vue'
+import AtomsDsErrorState from '../../../components/atoms/DsErrorState.vue'
 import { createVatFranchise } from '../../../features/vat-franchise/createVatFranchise'
+import { formatVatDeclaredAt } from '../../../features/vat-franchise/domain/format-declared-at'
 import {
   getVatFranchise,
   declareVatFranchise,
@@ -81,15 +94,9 @@ const vat = createVatFranchise({
   notify: notice => toast.add(notice)
 })
 
-const { loading, saving, errorMessage, active, declaredAt, load, setDeclared } = vat
+const { loading, saving, errorMessage, active, declaredAt, stateLoaded, load, setDeclared } = vat
 
 const engagementLabel = 'Je déclare être en franchise en base de TVA.'
-
-function formatDate(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleDateString('fr-FR')
-}
 
 async function onToggle(value: boolean | 'indeterminate'): Promise<void> {
   if (value === 'indeterminate') return

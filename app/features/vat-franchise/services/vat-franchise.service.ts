@@ -7,8 +7,6 @@ import {
   buildRevokeVatFranchiseCall
 } from '../api/vat-franchise.request'
 
-export type { VatFranchiseState }
-
 export async function getVatFranchise(): Promise<VatFranchiseState> {
   const call = buildGetVatFranchiseCall()
   return await apiFetch<VatFranchiseState>(call.path, { method: call.options.method, withAuth: call.options.withAuth })
