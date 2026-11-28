@@ -15,6 +15,9 @@
     }
   },
   "include": [
+    "app/features/manual-payments/createManualPayment.ts",
+    "app/features/manual-payments/domain/**/*.ts",
+    "app/features/manual-payments/api/**/*.ts",
     "app/features/availability/domain/**/*.ts",
     "app/features/availability/api/availability.contract.ts",
     "app/features/appointments/api/**/*.ts",

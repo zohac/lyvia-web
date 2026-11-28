@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ProviderCalendarAppointmentDrawer from '../../components/organisms/ProviderCalendarAppointmentDrawer.vue'
+import ProviderCalendarManualPaymentModal from '../../components/organisms/ProviderCalendarManualPaymentModal.vue'
 import ProviderCalendarCancelAppointmentModal from '../../components/organisms/ProviderCalendarCancelAppointmentModal.vue'
 import ProviderCalendarCreateAppointmentModal from '../../components/organisms/ProviderCalendarCreateAppointmentModal.vue'
 import ProviderCalendarEditAppointmentModal from '../../components/organisms/ProviderCalendarEditAppointmentModal.vue'
@@ -11,6 +12,7 @@ import DsPageHeader from '../../components/atoms/DsPageHeader.vue'
 import { getAppointmentDisplayStatus, type DisplayStatus } from '../../features/calendar/presentation/appointment-style'
 import { useProviderCalendar } from '../../features/calendar/useProviderCalendar'
 import { listProviderClients } from '../../features/clients/services/provider-clients.service'
+import { getVatFranchise } from '../../features/vat-franchise/services/vat-franchise.service'
 import type { ProviderClientListItem } from '../../features/clients/api/clients.contract'
 import { deriveStageFromStatus } from '../../features/clients/domain/clients'
 import type { ProviderAppointmentListItem, ProviderCalendarAppointmentType, CreateProviderManualAppointmentRequest, UpdateProviderAppointmentRequest } from '../../features/calendar/api/calendar.contract'
@@ -33,6 +35,16 @@ const calendar = await useProviderCalendar()
 
 // Load all provider clients for the create modal dropdown
 const allClients = ref<ProviderClientListItem[]>([])
+const vatFranchiseActive = ref(false)
+
+async function loadVatFranchise() {
+  try {
+    const state = await getVatFranchise()
+    vatFranchiseActive.value = state.active
+  } catch {
+    vatFranchiseActive.value = false
+  }
+}
 
 async function loadAllClients() {
   try {
@@ -52,6 +64,7 @@ const router = useRouter()
 onMounted(async () => {
   // Load clients first (needed for pre-selection in modal)
   await loadAllClients()
+  await loadVatFranchise()
 
   const action = route.query.action
   const typeParam = route.query.type
@@ -346,8 +359,17 @@ function onEditAppointment(payload: { appointmentId: string }) {
 const isCancelModalOpen = ref(false)
 const cancelAppointmentId = ref<string | null>(null)
 
+const isManualPaymentModalOpen = ref(false)
+const manualPaymentAppointmentId = ref<string | null>(null)
+
 const cancelAppointment = computed(() => {
   const id = cancelAppointmentId.value
+  if (!id) return null
+  return calendar.sortedAppointments.value.find(appointment => appointment.id === id) ?? null
+})
+
+const manualPaymentAppointment = computed(() => {
+  const id = manualPaymentAppointmentId.value
   if (!id) return null
   return calendar.sortedAppointments.value.find(appointment => appointment.id === id) ?? null
 })
@@ -371,6 +393,47 @@ function onRequestCancelAppointment(payload: { appointmentId: string }) {
   closeDrawer()
   cancelAppointmentId.value = payload.appointmentId
   isCancelModalOpen.value = true
+}
+
+function onRequestRecordManualPayment(payload: { appointmentId: string }) {
+  noticeMessage.value = null
+  calendar.clearActionErrors()
+  closeDrawer()
+  manualPaymentAppointmentId.value = payload.appointmentId
+  isManualPaymentModalOpen.value = true
+}
+
+function setManualPaymentModalOpen(next: boolean) {
+  isManualPaymentModalOpen.value = next
+  if (!next) {
+    manualPaymentAppointmentId.value = null
+    calendar.clearActionErrors()
+  }
+}
+
+async function onManualPaymentRecorded(payload: { appointmentId: string, response: { appointmentId: string, amountCents: number, receivedAt: string } }) {
+  // Le succès vient de la réponse 200 : on met à jour la séance localement
+  // (paymentStatus = 'paid') sans relecture complète de la page.
+  try {
+    const appointment = calendar.sortedAppointments.value.find(item => item.id === payload.appointmentId)
+    if (appointment) {
+      appointment.paymentStatus = 'paid'
+    }
+    // Mise à jour aussi dans data.value si présent
+    const data = calendar.data.value
+    if (data) {
+      const found = data.appointments.find(item => item.id === payload.appointmentId)
+      if (found) found.paymentStatus = 'paid'
+    }
+  } catch {
+    // La remontée à la liste ne doit pas faire échouer le succès déjà acquis.
+  }
+  toast.add({
+    title: 'Paiement enregistré',
+    description: 'La séance est maintenant réglée.',
+    color: 'primary'
+  })
+  setManualPaymentModalOpen(false)
 }
 
 async function onCancelAppointmentSubmit(payload: { appointmentId: string, body: { reason: 'PROVIDER_UNAVAILABLE' | 'CLIENT_REQUEST' | 'EMERGENCY' | 'OTHER', reasonText?: string | null } }) {
@@ -739,10 +802,12 @@ async function onMarkCompletedAppointment(payload: { appointmentId: string }) {
       :action-pending="calendar.actionPending.value"
       :action-error="calendar.actionErrorMessage.value"
       :action-field-errors="calendar.actionFieldErrors.value"
+      :vat-franchise-active="vatFranchiseActive"
       @update:open="(open) => { if (!open) closeDrawer() }"
       @edit="onEditAppointment"
       @request-cancel="onRequestCancelAppointment"
       @mark-completed="onMarkCompletedAppointment"
+      @record-manual-payment="onRequestRecordManualPayment"
     />
 
     <ProviderCalendarCreateAppointmentModal
@@ -783,6 +848,15 @@ async function onMarkCompletedAppointment(payload: { appointmentId: string }) {
       :field-errors="cancelFieldErrors"
       @update:open="setCancelModalOpen"
       @submit="onCancelAppointmentSubmit"
+    />
+
+    <ProviderCalendarManualPaymentModal
+      :open="isManualPaymentModalOpen"
+      :appointment="manualPaymentAppointment"
+      :time-zone="calendar.timeZone.value"
+      :consultation-price-plans-by-id="calendar.consultationPricePlansById.value"
+      @update:open="setManualPaymentModalOpen"
+      @recorded="onManualPaymentRecorded"
     />
   </div>
 </template>

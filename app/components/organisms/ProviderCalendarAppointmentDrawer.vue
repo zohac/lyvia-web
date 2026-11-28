@@ -25,18 +25,20 @@ const props = withDefaults(
     actionPending?: boolean
     actionError?: string | null
     actionFieldErrors?: Record<string, string>
+    vatFranchiseActive?: boolean
   }>(),
   {
     consultationPricePlansById: () => ({}),
     actionPending: false,
     actionError: null,
-    actionFieldErrors: () => ({})
+    actionFieldErrors: () => ({}),
+    vatFranchiseActive: false
   }
 )
 
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
-  (e: 'edit' | 'request-cancel' | 'mark-completed', payload: { appointmentId: string }): void
+  (e: 'edit' | 'request-cancel' | 'mark-completed' | 'record-manual-payment', payload: { appointmentId: string }): void
 }>()
 
 const clientName = computed(() => {
@@ -121,6 +123,16 @@ const canMarkCompleted = computed(() => {
   return appointmentStart < now
 })
 
+const canRecordManualPayment = computed(() => {
+  const appointment = props.appointment
+  if (!appointment) return false
+  if (appointment.type !== 'consultation') return false
+  if (appointment.status !== 'scheduled') return false
+  if (appointment.paymentStatus !== 'unpaid') return false
+  if (!props.vatFranchiseActive) return false
+  return true
+})
+
 const markCompletedDisabledReason = computed(() => {
   const appointment = props.appointment
   if (!appointment) return 'Aucun rendez-vous sélectionné.'
@@ -176,6 +188,13 @@ function requestMarkCompleted() {
   if (!appointment) return
   if (!canMarkCompleted.value) return
   emit('mark-completed', { appointmentId: appointment.id })
+}
+
+function requestRecordManualPayment() {
+  const appointment = props.appointment
+  if (!appointment) return
+  if (!canRecordManualPayment.value) return
+  emit('record-manual-payment', { appointmentId: appointment.id })
 }
 
 const consultationPricingSummary = computed(() => {
@@ -437,6 +456,48 @@ async function copyMeetingLink() {
               Aucune note pour le moment.
             </p>
           </div>
+        </section>
+
+        <!-- Paiement manuel (consultation impayée, franchise active) -->
+        <section
+          v-if="appointment.type === 'consultation' && appointment.paymentStatus === 'unpaid' && appointment.status === 'scheduled'"
+          class="rounded-2xl border border-[color:var(--color-brand-subtle)] bg-[color:var(--color-surface-card)] p-5"
+        >
+          <div class="flex items-center justify-between gap-3">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]">
+              Paiement manuel
+            </h3>
+            <UTooltip
+              v-if="!canRecordManualPayment"
+              :text="props.vatFranchiseActive ? 'Paiement manuel indisponible.' : 'Déclarez d’abord votre franchise en base de TVA dans les réglages de paiement.'"
+            >
+              <span class="inline-flex">
+                <UButton
+                  color="primary"
+                  variant="soft"
+                  size="xs"
+                  icon="lucide:banknote"
+                  disabled
+                >
+                  Enregistrer un paiement
+                </UButton>
+              </span>
+            </UTooltip>
+            <UButton
+              v-else
+              color="primary"
+              variant="soft"
+              size="xs"
+              icon="lucide:banknote"
+              :disabled="actionPending"
+              @click="requestRecordManualPayment"
+            >
+              Enregistrer un paiement
+            </UButton>
+          </div>
+          <p class="mt-3 text-sm text-[color:var(--color-text-muted)]">
+            Notez un règlement par virement, chèque ou espèces. La séance passera à « payée ».
+          </p>
         </section>
 
         <!-- Clôture (consultation) -->
