@@ -113,6 +113,9 @@ export type ProviderAccountResponse = {
   legalDirector?: string | null
   legalRcpInsurance?: string | null
   legalEmail?: string | null
+  // VAT franchise (phs-1-web) — lecture seule, source de vérité : /provider/vat-franchise
+  vatFranchiseActive?: boolean
+  vatFranchiseDeclaredAt?: string | null
   // Publication lifecycle (SPEC-coach-page-publication-and-preview)
   isPublished: boolean
   publishedAt: string | null
