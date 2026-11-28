@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import type { ProviderAppointmentListItem } from '../../features/calendar/api/calendar.contract'
 import type { ConsultationPricePlanById } from '../../features/calendar/presentation/appointment-pricing'
 import { getConsultationPricePlan } from '../../features/calendar/presentation/appointment-pricing'
 import { formatCurrency } from '../../features/analytics/helpers/format-kpi'
 import { createManualPayment } from '../../features/manual-payments/createManualPayment'
 import { recordManualPayment } from '../../features/manual-payments/services/manual-payment.service'
-import type { RecordManualPaymentResponse } from '../../features/manual-payments/api/manual-payment.contract'
+import type {
+  ManualPaymentMethod,
+  RecordManualPaymentResponse
+} from '../../features/manual-payments/api/manual-payment.contract'
+import { MANUAL_PAYMENT_METHOD_LABELS } from '../../features/manual-payments/api/manual-payment.contract'
 
 const props = withDefaults(
   defineProps<{
@@ -27,11 +31,39 @@ const emit = defineEmits<{
 
 const toast = useToast()
 
+/** Libellés du contrat API → `items` du sélecteur (une seule source). */
+const methodItems = (Object.keys(MANUAL_PAYMENT_METHOD_LABELS) as ManualPaymentMethod[])
+  .map(value => ({ label: MANUAL_PAYMENT_METHOD_LABELS[value], value }))
+
+/** Tarif de la séance, quand la praticienne en a un (`null` sinon). */
 const prefillAmountCents = computed(() => {
   const appointment = props.appointment
   if (!appointment || appointment.type !== 'consultation') return null
   const plan = getConsultationPricePlan(appointment, props.consultationPricePlansById ?? {})
   return plan?.amountCents ?? null
+})
+
+/**
+ * La séance concernée, datée dans le fuseau du calendrier : une praticienne qui
+ * a plusieurs séances le même jour doit pouvoir vérifier laquelle elle règle
+ * avant d'enregistrer un paiement que l'on ne peut pas modifier ensuite.
+ */
+const appointmentDateLabel = computed(() => {
+  const appointment = props.appointment
+  if (!appointment) return null
+  try {
+    return new Intl.DateTimeFormat('fr-FR', {
+      timeZone: props.timeZone,
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    }).format(new Date(appointment.startAt))
+  } catch {
+    return null
+  }
 })
 
 const machine = createManualPayment({
@@ -44,21 +76,27 @@ const machine = createManualPayment({
   prefillAmountCents: prefillAmountCents.value
 })
 
-// Réinitialise la machine quand la séance change (nouveau formulaire).
+// Nouvelle séance → nouveau formulaire.
 watch(
   () => props.appointment?.id,
   () => {
     machine.reset()
-    // Ré-applique le pré-remplissage après reset (reset utilise la valeur initiale
-    // capturée à la création ; on force la valeur courante).
-    if (prefillAmountCents.value != null) {
-      machine.amountEuros.value = (prefillAmountCents.value / 100).toFixed(2).replace('.', ',')
-    }
+    machine.setPrefill(prefillAmountCents.value)
   }
 )
 
+// Les tarifs sont chargés en parallèle du calendrier : quand ils arrivent après
+// l'ouverture, le montant se pré-remplit (sauf saisie déjà modifiée).
+watch(prefillAmountCents, (cents) => {
+  machine.setPrefill(cents)
+})
+
 const isDesktop = useMediaQuery('(min-width: 1024px)', { defaultValue: true })
 const isFullScreen = computed(() => !isDesktop.value)
+
+const AMOUNT_HELP = computed(() => prefillAmountCents.value == null
+  ? 'Montant encaissé hors Stripe, en euros.'
+  : `Tarif de la séance : ${formatCurrency(prefillAmountCents.value)} (modifiable).`)
 
 function updateOpen(value: boolean) {
   if (machine.saving.value) return
@@ -67,14 +105,14 @@ function updateOpen(value: boolean) {
 
 async function submit() {
   if (machine.saving.value) return
+  // L'identifiant est capturé AVANT l'attente : une liste qui se rafraîchit
+  // pendant la requête ne doit pas faire marquer une autre séance payée.
+  const appointmentId = props.appointment?.id ?? null
+  if (!appointmentId) return
   const result = await machine.submit()
-  if (result.ok) {
-    const appointment = props.appointment
-    if (appointment) {
-      emit('recorded', { appointmentId: appointment.id, response: result.response })
-    }
-    emit('update:open', false)
-  }
+  if (!result.ok) return
+  emit('recorded', { appointmentId, response: result.response })
+  emit('update:open', false)
 }
 </script>
 
@@ -92,7 +130,9 @@ async function submit() {
           v-if="appointment"
           class="text-sm text-[color:var(--color-text-muted)]"
         >
-          {{ appointment.firstname }} {{ appointment.lastname }} · {{ appointment.durationMinutes }} min
+          {{ appointment.firstname }} {{ appointment.lastname }}
+          <template v-if="appointmentDateLabel"> · {{ appointmentDateLabel }}</template>
+          · {{ appointment.durationMinutes }} min
         </span>
       </div>
     </template>
@@ -110,88 +150,78 @@ async function submit() {
 
         <section class="rounded-lg border border-[color:var(--color-brand-subtle)] bg-[color:var(--color-surface-page)] p-5">
           <div class="grid gap-4">
-            <!-- Mode -->
-            <div class="grid gap-2">
-              <label class="text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]">
-                Mode de paiement
-              </label>
+            <UFormField
+              label="Mode de paiement"
+              name="method"
+              :ui="{ label: 'text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]' }"
+            >
               <USelect
                 v-model="machine.method.value"
-                :items="[
-                  { label: 'Virement', value: 'bank_transfer' },
-                  { label: 'Chèque', value: 'cheque' },
-                  { label: 'Espèces', value: 'cash' }
-                ]"
+                :items="methodItems"
                 :disabled="machine.saving.value"
+                class="w-full"
               />
-            </div>
+            </UFormField>
 
-            <!-- Date d'encaissement -->
-            <div class="grid gap-2">
-              <label class="text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]">
-                Date d'encaissement
-              </label>
+            <UFormField
+              label="Date d’encaissement"
+              name="receivedAt"
+              :error="machine.fieldErrors.value?.receivedAt"
+              :ui="{ label: 'text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]' }"
+            >
               <UInput
                 v-model="machine.receivedAt.value"
                 type="date"
                 :disabled="machine.saving.value"
+                class="w-full"
               />
-            </div>
+            </UFormField>
 
-            <!-- Montant -->
-            <div class="grid gap-2">
-              <label class="text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]">
-                Montant (€)
-              </label>
+            <UFormField
+              label="Montant (€)"
+              name="amountCents"
+              :error="machine.fieldErrors.value?.amountCents"
+              :help="AMOUNT_HELP"
+              :ui="{ label: 'text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]' }"
+            >
               <UInput
                 v-model="machine.amountEuros.value"
                 type="text"
                 inputmode="decimal"
                 placeholder="0,00"
                 :disabled="machine.saving.value"
+                class="w-full"
               />
-              <p
-                v-if="machine.fieldErrors.value?.amountCents"
-                class="text-xs font-bold text-[color:var(--color-error-600)]"
-              >
-                {{ machine.fieldErrors.value.amountCents }}
-              </p>
-              <p
-                v-if="prefillAmountCents != null"
-                class="text-xs text-[color:var(--color-text-muted)]"
-              >
-                Tarif de la séance : {{ formatCurrency(prefillAmountCents) }} (modifiable)
-              </p>
-            </div>
+            </UFormField>
 
-            <!-- Référence -->
-            <div class="grid gap-2">
-              <label class="text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]">
-                Référence (optionnel)
-              </label>
+            <UFormField
+              label="Référence (optionnel)"
+              name="reference"
+              :ui="{ label: 'text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]' }"
+            >
               <UInput
                 v-model="machine.reference.value"
                 type="text"
                 :disabled="machine.saving.value"
-                maxlength="120"
+                :max-length="120"
+                class="w-full"
               />
-            </div>
+            </UFormField>
 
-            <!-- Note -->
-            <div class="grid gap-2">
-              <label class="text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]">
-                Note (optionnel)
-              </label>
+            <UFormField
+              label="Note (optionnel)"
+              name="providerNote"
+              help="N’écrivez pas de données de santé dans cette note."
+              :ui="{ label: 'text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]' }"
+            >
               <UTextarea
                 v-model="machine.providerNote.value"
                 :rows="3"
                 :disabled="machine.saving.value"
-                maxlength="500"
+                :max-length="500"
+                class="w-full"
               />
-              <p class="text-xs text-[color:var(--color-text-muted)]">
-                N'écrivez pas de données de santé dans cette note.
-              </p>
-            </div>
+            </UFormField>
           </div>
         </section>
       </div>
@@ -214,7 +244,7 @@ async function submit() {
           :disabled="machine.saving.value"
           @click="submit"
         >
-          Enregistrer le paiement
+          Enregistrer un paiement
         </UButton>
       </div>
     </template>

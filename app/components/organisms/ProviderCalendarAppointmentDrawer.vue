@@ -395,7 +395,11 @@ async function copyMeetingLink() {
               {{ consultationPricingSummary.subtitle }}
             </p>
             <p v-if="paymentLabel">
-              {{ appointment.paymentStatus === 'paid' ? 'Réglé · virement Stripe à venir' : 'Paiement en attente' }}
+              {{ appointment.paymentStatus === 'paid'
+                ? (appointment.stripePaymentIntentId
+                  ? 'Réglé · virement Stripe à venir'
+                  : 'Réglé hors Stripe')
+                : 'Paiement en attente' }}
             </p>
           </div>
         </section>
@@ -458,33 +462,21 @@ async function copyMeetingLink() {
           </div>
         </section>
 
-        <!-- Paiement manuel (consultation impayée, franchise active) -->
+        <!--
+          Paiement manuel : la section ET son bouton ne sont pas proposés sans
+          franchise en base active (AC « le bouton n’est pas proposé »). La
+          lecture de la franchise échoue en fail-closed (`vatFranchiseActive`
+          reste faux) : on ne propose pas une action que l’API refusera.
+        -->
         <section
-          v-if="appointment.type === 'consultation' && appointment.paymentStatus === 'unpaid' && appointment.status === 'scheduled'"
+          v-if="canRecordManualPayment"
           class="rounded-2xl border border-[color:var(--color-brand-subtle)] bg-[color:var(--color-surface-card)] p-5"
         >
           <div class="flex items-center justify-between gap-3">
             <h3 class="text-[11px] font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]">
               Paiement manuel
             </h3>
-            <UTooltip
-              v-if="!canRecordManualPayment"
-              :text="props.vatFranchiseActive ? 'Paiement manuel indisponible.' : 'Déclarez d’abord votre franchise en base de TVA dans les réglages de paiement.'"
-            >
-              <span class="inline-flex">
-                <UButton
-                  color="primary"
-                  variant="soft"
-                  size="xs"
-                  icon="lucide:banknote"
-                  disabled
-                >
-                  Enregistrer un paiement
-                </UButton>
-              </span>
-            </UTooltip>
             <UButton
-              v-else
               color="primary"
               variant="soft"
               size="xs"

@@ -1,23 +1,50 @@
 /**
- * `phs-2-web` — contrôle de contrat des routes du paiement manuel d'une séance.
+ * `phs-2-web` — contrôle de contrat des routes et des champs du paiement manuel
+ * d'une séance.
  *
- * Résout par chemin + verbe :
- *  - POST /provider/appointments/{id}/manual-payment
- *  - GET  /provider/vat-franchise
- *  - GET  /provider/pricing/consultations
+ * Pourquoi un script et pas un test unitaire : `test:unit` ne lit pas
+ * `openapi.yaml` (le contrat appartient à l'autre dépôt) et n'a pas à échouer
+ * sur son absence. Ce contrôle-ci n'a de sens que dans le conteneur `web`, où
+ * `repositories/lyvia-api` est monté ; il fait partie de `pnpm run contract:check`.
  *
- * Vérifie aussi que les codes d'erreur nommés traduits par la machine existent
- * côté API, et qu'aucun chemin `/provider/...` n'est écrit en dur hors des
- * builders de la feature.
+ * Il ne compare pas des noms de schémas (`AGENTS.md` §8) :
+ *  1. il résout les trois routes **par chemin et par verbe**, depuis ce que le
+ *     web appelle réellement (builders pour le POST et le GET franchise, source
+ *     du consommateur pour `GET /provider/pricing/consultations`, déjà chargé
+ *     par `useProviderCalendar`) ;
+ *  2. il dérive les champs du **type écrit et lu** par la feature
+ *     (`RecordManualPaymentRequest` / `RecordManualPaymentResponse`), pas d'une
+ *     liste recopiée ici, et vérifie qu'ils existent au contrat, que chaque
+ *     champ requis par l'API est bien envoyé, et que les champs facultatifs sont
+ *     nullables (le web envoie `null`, jamais `''`) ;
+ *  3. il vérifie que les libellés de mode couvrent exactement l'énumération du
+ *     DTO ;
+ *  4. il vérifie que chaque code d'erreur nommé que la machine traduit existe
+ *     encore dans les sources de l'API — **hors specs**, qui citent des codes
+ *     qui peuvent avoir disparu du code.
+ *
+ * Le boilerplate (`findContract`, `importTsModule`, `typeMembers`…) est recopié
+ * ici plutôt qu'extrait : la revue de `phs-1-web` a rejeté l'extraction d'un
+ * helper partagé (chantier d'outillage distinct, hors périmètre de story), et
+ * cinq autres scripts du dépôt portent déjà leur copie. Ce qui compte ici, et
+ * qui manquait à `e51ef2b`, c'est que le contrôle ne puisse pas passer vert sur
+ * un contrat divergent.
+ *
+ * Preuve par mutation (jouée et consignée dans la story) : renommer l'opération
+ * ou un champ du DTO dans une copie de `openapi.yaml` fait sortir le script en 1.
  */
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parse } from 'yaml'
+
 import ts from 'typescript'
+import { parse } from 'yaml'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const REQUEST_CONTRACT = 'app/features/manual-payments/api/manual-payment.contract.ts'
+const PRICING_SERVICE = 'app/features/pricing/services/provider-consultation-pricing.service.ts'
+const MACHINE = 'app/features/manual-payments/createManualPayment.ts'
 
 const contractCandidates = [
   process.env.LYVIA_API_PATH,
@@ -46,6 +73,25 @@ async function importTsModule(relativePath) {
   return import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
 }
 
+/** Membres d'un `type X = { ... }` déclaré dans un fichier TypeScript. */
+async function typeMembers(relativePath, typeName) {
+  const source = await readFile(path.join(root, relativePath), 'utf8')
+  const file = ts.createSourceFile(relativePath, source, ts.ScriptTarget.ES2021, true)
+  const members = []
+  file.forEachChild((node) => {
+    if (!ts.isTypeAliasDeclaration(node) || node.name.text !== typeName) return
+    if (!ts.isTypeLiteralNode(node.type)) return
+    for (const member of node.type.members) {
+      if (ts.isPropertySignature(member) && member.name && ts.isIdentifier(member.name)) {
+        members.push(member.name.text)
+      }
+    }
+  })
+  assert.ok(members.length > 0, `${typeName} introuvable dans ${relativePath}`)
+  return members
+}
+
+/** Tous les littéraux `/provider/...` écrits dans une arborescence. */
 async function providerPathsIn(directory) {
   const found = new Set()
   const entries = await readdir(directory, { withFileTypes: true })
@@ -64,11 +110,23 @@ async function providerPathsIn(directory) {
   return found
 }
 
+/**
+ * Codes d'erreur nommés que la machine traduit, dans les deux formes qu'elle
+ * utilise : `case 'CODE':` et `code === 'CODE'` (un ternaire n'est pas un case).
+ */
 async function handledErrorCodes() {
-  const source = await readFile(path.join(root, 'app/features/manual-payments/createManualPayment.ts'), 'utf8')
-  return [...new Set([...source.matchAll(/case '([A-Z][A-Z_]+)'/g)].map(match => match[1]))]
+  const source = await readFile(path.join(root, MACHINE), 'utf8')
+  return [...new Set([
+    ...[...source.matchAll(/case '([A-Z][A-Z_]+)'/g)].map(match => match[1]),
+    ...[...source.matchAll(/code === '([A-Z][A-Z_]+)'/g)].map(match => match[1])
+  ])]
 }
 
+/**
+ * Toutes les sources TypeScript de l'API, concaténées — **sans les specs** : un
+ * code qui ne survit que dans un `*.spec.ts` a disparu du produit, et le
+ * contrôle n'a pas à s'en contenter.
+ */
 async function apiSources(directory) {
   let source = ''
   const entries = await readdir(directory, { withFileTypes: true })
@@ -79,9 +137,23 @@ async function apiSources(directory) {
       source += await apiSources(full)
       continue
     }
-    if (entry.name.endsWith('.ts')) source += `${await readFile(full, 'utf8')}\n`
+    if (!entry.name.endsWith('.ts') || entry.name.endsWith('.spec.ts')) continue
+    source += `${await readFile(full, 'utf8')}\n`
   }
   return source
+}
+
+/** Remplace un identifiant concret (uuid ou template literal) par `{id}`. */
+function normalizeIdPath(value) {
+  return value
+    .replace(/\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g, '/{id}')
+    .replace(/\$\{[^}]+\}/g, '{id}')
+}
+
+function assertRoute(paths, routePath, method, origin) {
+  const pathItem = paths[routePath]
+  assert.ok(pathItem, `${origin} appelle ${routePath}, absent d'openapi.yaml`)
+  assert.ok(pathItem[method], `${origin} appelle ${method.toUpperCase()} ${routePath}, absent d'openapi.yaml`)
 }
 
 const contract = await findContract()
@@ -97,43 +169,85 @@ if (!contract) {
   try {
     const document = parse(contract.source)
     const paths = document.paths ?? {}
+    const schemas = document.components?.schemas ?? {}
 
-    // 1. Les routes, résolues par chemin ET par verbe, depuis les builders.
-    const mpRequests = await importTsModule('app/features/manual-payments/api/manual-payment.request.ts')
-    const vfRequests = await importTsModule('app/features/vat-franchise/api/vat-franchise.request.ts')
+    // 1. Les routes, résolues par chemin ET par verbe.
+    const manualRequests = await importTsModule('app/features/manual-payments/api/manual-payment.request.ts')
+    const vatRequests = await importTsModule('app/features/vat-franchise/api/vat-franchise.request.ts')
 
-    const calls = [
-      mpRequests.buildRecordManualPaymentCall('00000000-0000-0000-0000-000000000000'),
-      vfRequests.buildGetVatFranchiseCall(),
-      mpRequests.buildListConsultationPricePlansCall()
-    ]
-    for (const call of calls) {
-      const normalizedPath = call.path.replace(/\/[0-9a-f-]{36}/g, '/{id}')
-      const pathItem = paths[normalizedPath] ?? paths[call.path]
-      const verb = call.options.method.toLowerCase()
-      assert.ok(pathItem, `Le web appelle ${call.path}, absent d'openapi.yaml`)
-      assert.ok(pathItem[verb], `Le web appelle ${verb.toUpperCase()} ${call.path}, absent d'openapi.yaml`)
-    }
+    const recordCall = manualRequests.buildRecordManualPaymentCall('00000000-0000-0000-0000-000000000000')
+    assertRoute(paths, normalizeIdPath(recordCall.path), recordCall.options.method.toLowerCase(), 'manual-payment.request.ts')
+    assertRoute(paths, vatRequests.buildGetVatFranchiseCall().path, 'get', 'vat-franchise.request.ts')
+
+    // `GET /provider/pricing/consultations` n'a pas de builder dans cette
+    // feature : le tarif pré-rempli vient de `useProviderCalendar`, qui appelle
+    // `listMyConsultationPricePlans`. On résout la route depuis ce consommateur.
+    const pricingSource = await readFile(path.join(root, PRICING_SERVICE), 'utf8')
+    assert.ok(
+      /apiFetch<[^>]*>\(\s*'\/provider\/pricing\/consultations'\s*,\s*\{[^}]*method:\s*'GET'/.test(pricingSource),
+      `${PRICING_SERVICE} n'appelle plus GET /provider/pricing/consultations : le tarif pré-rempli du formulaire n'a plus de source`
+    )
+    assertRoute(paths, '/provider/pricing/consultations', 'get', 'provider-consultation-pricing.service.ts')
 
     // 2. Aucun autre chemin `/provider/...` codé en dur dans la feature.
-    const declared = new Set(calls.map(call => call.path))
-    // Le builder manual-payment utilise un id dynamique : on normalise le chemin.
-    declared.add('/provider/appointments/{id}/manual-payment')
+    const declared = new Set([normalizeIdPath(recordCall.path)])
     for (const literal of await providerPathsIn(path.join(root, 'app/features/manual-payments'))) {
-      // Normalise les chemins dynamiques (uuid ou template literal ${...}).
-      const normalized = literal
-        .replace(/\/[0-9a-f-]{36}/g, '/{id}')
-        .replace(/\$\{[^}]+\}/g, '{id}')
+      const normalized = normalizeIdPath(literal)
       assert.ok(
-        declared.has(normalized) || declared.has(literal),
+        declared.has(normalized),
         `Le chemin ${literal} est écrit dans la feature manual-payments mais aucun builder ne l'appelle`
       )
-      assert.ok(paths[normalized] || paths[literal], `Le chemin ${literal} est écrit dans la feature manual-payments mais absent d'openapi.yaml`)
+      assert.ok(paths[normalized], `Le chemin ${literal} est écrit dans la feature manual-payments mais absent d'openapi.yaml`)
     }
 
-    // 3. Les codes d'erreur nommés traduits par la machine existent côté API.
+    // 3. Les champs ÉCRITS et LUS, dérivés de leurs types (pas recopiés ici).
+    const requestSchema = schemas.RecordManualConsultationPaymentDto
+    assert.ok(requestSchema?.properties, 'RecordManualConsultationPaymentDto absent du contrat API')
+    const requestMembers = await typeMembers(REQUEST_CONTRACT, 'RecordManualPaymentRequest')
+    for (const member of requestMembers) {
+      assert.ok(
+        Object.prototype.hasOwnProperty.call(requestSchema.properties, member),
+        `RecordManualPaymentRequest.${member} est envoyé par le web, absent du DTO API`
+      )
+      const required = (requestSchema.required ?? []).includes(member)
+      if (!required) {
+        assert.equal(
+          requestSchema.properties[member].nullable,
+          true,
+          `${member} est facultatif côté API mais pas nullable : le web envoie \`null\`, jamais \`''\``
+        )
+      }
+    }
+    for (const required of requestSchema.required ?? []) {
+      assert.ok(
+        requestMembers.includes(required),
+        `RecordManualConsultationPaymentDto exige \`${required}\`, que RecordManualPaymentRequest n'envoie pas`
+      )
+    }
+
+    const responseSchema = schemas.RecordManualConsultationPaymentResponseDto
+    assert.ok(responseSchema?.properties, 'RecordManualConsultationPaymentResponseDto absent du contrat API')
+    const responseMembers = await typeMembers(REQUEST_CONTRACT, 'RecordManualPaymentResponse')
+    for (const member of responseMembers) {
+      assert.ok(
+        (responseSchema.required ?? []).includes(member),
+        `RecordManualPaymentResponse.${member} est lu par le web mais n'est pas requis au contrat (absent → \`undefined\` en silence)`
+      )
+    }
+
+    // 4. Les libellés de mode couvrent exactement l'énumération du DTO.
+    const contractModule = await importTsModule(REQUEST_CONTRACT)
+    const labelledMethods = Object.keys(contractModule.MANUAL_PAYMENT_METHOD_LABELS ?? {}).sort()
+    const apiMethods = [...(requestSchema.properties.method?.enum ?? [])].sort()
+    assert.deepEqual(
+      labelledMethods,
+      apiMethods,
+      'MANUAL_PAYMENT_METHOD_LABELS ne couvre pas exactement l’énumération `method` du DTO'
+    )
+
+    // 5. Chaque code d'erreur nommé traduit par la machine existe côté API.
     const codes = await handledErrorCodes()
-    assert.ok(codes.length >= 5, 'aucun code d’erreur nommé trouvé dans la machine — le contrôle ne prouverait rien')
+    assert.ok(codes.length >= 6, 'trop peu de codes d’erreur nommés trouvés dans la machine — le contrôle ne prouverait rien')
     const api = await apiSources(path.join(contract.root, 'src'))
     for (const code of codes) {
       assert.ok(

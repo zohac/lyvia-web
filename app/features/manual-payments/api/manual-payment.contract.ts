@@ -1,6 +1,9 @@
 // Miroir du contrat API `RecordManualConsultationPaymentDto` /
 // `RecordManualConsultationPaymentResponseDto` (openapi.yaml). Vérifié par
-// `scripts/contract-check-openapi-manual-payments.mjs`.
+// `scripts/contract-check-openapi-manual-payments.mjs` : les membres de
+// `RecordManualPaymentRequest` / `RecordManualPaymentResponse` sont comparés aux
+// champs du DTO (présence, champs requis, nullabilité des champs facultatifs) et
+// les clés de `MANUAL_PAYMENT_METHOD_LABELS` à l'énumération `method`.
 
 export type ManualPaymentMethod = 'bank_transfer' | 'cheque' | 'cash'
 

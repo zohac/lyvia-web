@@ -3,15 +3,13 @@ export interface RecordManualPaymentCall {
   options: { method: 'POST', withAuth: true }
 }
 
-export interface ListConsultationPricePlansCall {
-  path: string
-  options: { method: 'GET', withAuth: true }
-}
-
 export function buildRecordManualPaymentCall(appointmentId: string): RecordManualPaymentCall {
   return { path: `/provider/appointments/${appointmentId}/manual-payment`, options: { method: 'POST', withAuth: true } }
 }
 
-export function buildListConsultationPricePlansCall(): ListConsultationPricePlansCall {
-  return { path: '/provider/pricing/consultations', options: { method: 'GET', withAuth: true } }
-}
+// Aucun builder pour `GET /provider/pricing/consultations` : les tarifs de
+// consultation sont déjà chargés par `useProviderCalendar`
+// (`listMyConsultationPricePlans`, `app/features/pricing/services/`), et une
+// seconde copie du chemin n'aurait aucun appelant — `phs-2-web` n'ajoute pas de
+// route morte pour satisfaire un contrôle de contrat. Le contrôle résout cette
+// route depuis son vrai consommateur (`scripts/contract-check-openapi-manual-payments.mjs`).

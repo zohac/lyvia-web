@@ -13,6 +13,8 @@ import { getAppointmentDisplayStatus, type DisplayStatus } from '../../features/
 import { useProviderCalendar } from '../../features/calendar/useProviderCalendar'
 import { listProviderClients } from '../../features/clients/services/provider-clients.service'
 import { getVatFranchise } from '../../features/vat-franchise/services/vat-franchise.service'
+import { applyManualPaymentPaid } from '../../features/manual-payments/domain/apply-manual-payment'
+import type { RecordManualPaymentResponse } from '../../features/manual-payments/api/manual-payment.contract'
 import type { ProviderClientListItem } from '../../features/clients/api/clients.contract'
 import { deriveStageFromStatus } from '../../features/clients/domain/clients'
 import type { ProviderAppointmentListItem, ProviderCalendarAppointmentType, CreateProviderManualAppointmentRequest, UpdateProviderAppointmentRequest } from '../../features/calendar/api/calendar.contract'
@@ -397,7 +399,8 @@ function onRequestCancelAppointment(payload: { appointmentId: string }) {
 
 function onRequestRecordManualPayment(payload: { appointmentId: string }) {
   noticeMessage.value = null
-  calendar.clearActionErrors()
+  // Le modal porte sa propre machine d'état : on ne touche pas aux erreurs
+  // d'action du calendrier (annulation / édition / clôture en cours).
   closeDrawer()
   manualPaymentAppointmentId.value = payload.appointmentId
   isManualPaymentModalOpen.value = true
@@ -405,26 +408,18 @@ function onRequestRecordManualPayment(payload: { appointmentId: string }) {
 
 function setManualPaymentModalOpen(next: boolean) {
   isManualPaymentModalOpen.value = next
-  if (!next) {
-    manualPaymentAppointmentId.value = null
-    calendar.clearActionErrors()
-  }
+  if (!next) manualPaymentAppointmentId.value = null
 }
 
-async function onManualPaymentRecorded(payload: { appointmentId: string, response: { appointmentId: string, amountCents: number, receivedAt: string } }) {
-  // Le succès vient de la réponse 200 : on met à jour la séance localement
-  // (paymentStatus = 'paid') sans relecture complète de la page.
+async function onManualPaymentRecorded(payload: { appointmentId: string, response: RecordManualPaymentResponse }) {
+  // Le succès vient de la réponse 200 : la séance est marquée payée LOCALEMENT,
+  // sans relecture complète de la page (AGENTS §11.6). La mutation vit dans une
+  // fonction pure testée (`applyManualPaymentPaid`) : aucun test ne monte cette
+  // page, donc la remontée à la liste doit être exécutée ailleurs que par une
+  // lecture de source. Les vues semaine/mois/tiroir lisent le même objet.
   try {
-    const appointment = calendar.sortedAppointments.value.find(item => item.id === payload.appointmentId)
-    if (appointment) {
-      appointment.paymentStatus = 'paid'
-    }
-    // Mise à jour aussi dans data.value si présent
-    const data = calendar.data.value
-    if (data) {
-      const found = data.appointments.find(item => item.id === payload.appointmentId)
-      if (found) found.paymentStatus = 'paid'
-    }
+    const appointments = calendar.data.value?.appointments ?? calendar.sortedAppointments.value
+    applyManualPaymentPaid(appointments, payload.appointmentId)
   } catch {
     // La remontée à la liste ne doit pas faire échouer le succès déjà acquis.
   }
