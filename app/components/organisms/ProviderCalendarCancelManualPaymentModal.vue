@@ -9,11 +9,12 @@ import { createCancelManualPayment } from '../../features/manual-payments/create
 import { cancelManualPayment } from '../../features/manual-payments/services/manual-payment.service'
 import { formatCurrency } from '../../features/analytics/helpers/format-kpi'
 import { formatPaymentDate } from '../../features/clients/domain/clients'
+import type { ProviderClientPaymentItem } from '../../features/clients/api/clients.contract'
 
 const props = withDefaults(
   defineProps<{
     open: boolean
-    payment: AppointmentPaymentItem | null
+    payment: (AppointmentPaymentItem & { appointmentId?: string | null }) | (ProviderClientPaymentItem) | null
     /** Fuseau du calendrier : le tiroir et le modal datent le paiement pareil. */
     timeZone?: string
   }>(),
@@ -54,6 +55,15 @@ const paymentLabel = computed(() => {
   return `${paymentMethodLabel(payment)} · ${formatCurrency(payment.amountCents)}`
 })
 
+const isProgramPayment = computed(() => {
+  const payment = props.payment as { appointmentId?: string | null } | null
+  if (!payment) return false
+  if ('appointmentId' in payment) {
+    return payment.appointmentId == null
+  }
+  return false
+})
+
 const reasonHelp = `Motif obligatoire (maximum ${CANCEL_PAYMENT_REASON_MAX_LENGTH} caractères).`
 
 async function submit() {
@@ -83,7 +93,12 @@ function updateOpen(value: boolean) {
   >
     <template #description>
       <p class="text-sm text-[color:var(--color-text-muted)]">
-        Action irréversible. Le paiement reste affiché, marqué « annulé », et la séance repasse à « impayée ».
+        <template v-if="isProgramPayment">
+          Action irréversible. L'abonnement est annulé ; les séances déjà réservées restent couvertes et dues. Le paiement reste affiché, marqué « annulé ».
+        </template>
+        <template v-else>
+          Action irréversible. Le paiement reste affiché, marqué « annulé », et la séance repasse à « impayée ».
+        </template>
       </p>
     </template>
 

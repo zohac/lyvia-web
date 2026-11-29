@@ -25,6 +25,15 @@ export function buildCancelManualPaymentCall(paymentId: string): CancelManualPay
   return { path: `/provider/payments/${paymentId}/cancel`, options: { method: 'POST', withAuth: true } }
 }
 
+export interface RecordManualProgramPaymentCall {
+  path: string
+  options: { method: 'POST', withAuth: true }
+}
+
+export function buildRecordManualProgramPaymentCall(): RecordManualProgramPaymentCall {
+  return { path: '/provider/payments/program', options: { method: 'POST', withAuth: true } }
+}
+
 // Aucun builder pour `GET /provider/pricing/consultations` : les tarifs de
 // consultation sont déjà chargés par `useProviderCalendar`
 // (`listMyConsultationPricePlans`, `app/features/pricing/services/`), et une

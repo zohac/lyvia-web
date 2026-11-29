@@ -62,14 +62,17 @@
         <!-- Subscriptions section (X3.3) -->
         <ClientSubscriptionsSection
           v-if="clientProfileId && detail?.stage === 'active'"
+          ref="subscriptionsSectionRef"
           :client-profile-id="clientProfileId"
         />
 
         <!-- Payments section -->
         <ClientPaymentHistorySection
           v-if="clientProfileId"
+          ref="paymentsSectionRef"
           :client-profile-id="clientProfileId"
           :timezone="timezoneLabel"
+          @cancelled="handlePaymentCancelled"
         />
       </div>
 
@@ -162,6 +165,23 @@
                 class="mr-2 h-4 w-4"
               />
               Convertir en cliente
+            </UButton>
+
+            <!-- Paiement manuel d'un programme (phs-5-web) -->
+            <UButton
+              v-if="vatFranchiseActive && detail?.stage === 'active'"
+              variant="soft"
+              color="primary"
+              block
+              class="justify-start"
+              :disabled="providerPrograms.length === 0"
+              @click="openProgramPaymentModal"
+            >
+              <UIcon
+                name="lucide:credit-card"
+                class="mr-2 h-4 w-4"
+              />
+              Noter un paiement de programme
             </UButton>
 
             <!-- US-7: Pause/Reactivate actions (pause allowed from any stage except paused) -->
@@ -414,6 +434,16 @@
       </aside>
     </div>
 
+    <!-- Paiement manuel d'un programme (phs-5-web) -->
+    <ProviderProgramManualPaymentModal
+      v-if="clientProfileId"
+      :open="programPaymentModalOpen"
+      :client-profile-id="clientProfileId"
+      :programs="providerPrograms"
+      @update:open="programPaymentModalOpen = $event"
+      @recorded="handleProgramPaymentRecorded"
+    />
+
     <!-- US-7: Pause confirmation modal -->
     <ClientPauseModal
       :open="pauseModalOpen"
@@ -449,6 +479,10 @@ import ClientAppointmentHistorySection from '../../../components/organisms/Clien
 import ClientPaymentHistorySection from '../../../components/organisms/ClientPaymentHistorySection.vue'
 import ClientSubscriptionsSection from '../../../components/organisms/ClientSubscriptionsSection.vue'
 import ClientPauseModal from '../../../components/organisms/ClientPauseModal.vue'
+import ProviderProgramManualPaymentModal from '../../../components/organisms/ProviderProgramManualPaymentModal.vue'
+import { getVatFranchise } from '../../../features/vat-franchise/services/vat-franchise.service'
+import { listMyPrograms } from '../../../features/programs/services/provider-programs.service'
+import type { ProgramResponse } from '../../../features/programs/api/programs.contract'
 
 definePageMeta({
   layout: 'provider',
@@ -469,6 +503,75 @@ if (!clientProfileId.value) {
 const { pending, errorMessage, detail, refresh } = await useProviderClientDetail(clientProfileId.value)
 
 const toast = useToast()
+
+// --- Paiement manuel d'un programme (phs-5-web) -----------------------------
+const vatFranchiseActive = ref(false)
+const providerPrograms = ref<ProgramResponse[]>([])
+const programPaymentModalOpen = ref(false)
+const subscriptionsSectionRef = ref<InstanceType<typeof ClientSubscriptionsSection> | null>(null)
+const paymentsSectionRef = ref<InstanceType<typeof ClientPaymentHistorySection> | null>(null)
+
+async function loadProgramPaymentContext() {
+  vatFranchiseActive.value = false
+  try {
+    const state = await getVatFranchise()
+    vatFranchiseActive.value = state.active === true
+  } catch {
+    vatFranchiseActive.value = false
+  }
+  try {
+    const response = await listMyPrograms()
+    providerPrograms.value = (response.programs ?? []).filter(p => p.status === 'active')
+  } catch {
+    providerPrograms.value = []
+  }
+}
+
+onMounted(() => {
+  loadProgramPaymentContext()
+})
+
+function openProgramPaymentModal() {
+  if (!vatFranchiseActive.value) return
+  programPaymentModalOpen.value = true
+}
+
+async function handleProgramPaymentRecorded() {
+  programPaymentModalOpen.value = false
+  toast.add({ title: 'Paiement de programme enregistré', color: 'success' })
+  // Mise à jour sans rechargement complet : abonnement + paiements.
+  try {
+    await refresh()
+  } catch {
+    // ignore
+  }
+  try {
+    await subscriptionsSectionRef.value?.reload?.()
+  } catch {
+    // ignore
+  }
+  try {
+    await paymentsSectionRef.value?.reload?.()
+  } catch {
+    // ignore
+  }
+}
+
+async function handlePaymentCancelled(payload: { appointmentId: string | null }) {
+  toast.add({ title: 'Paiement annulé', color: 'success' })
+  if (payload.appointmentId === null) {
+    try {
+      await subscriptionsSectionRef.value?.reload?.()
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    await paymentsSectionRef.value?.reload?.()
+  } catch {
+    // ignore
+  }
+}
 
 const client = computed(() => detail.value?.client ?? null)
 const timezoneLabel = computed(() => detail.value?.timezone ?? 'Europe/Paris')

@@ -5,12 +5,15 @@ import type {
   CancelManualPaymentResponse,
   ListAppointmentPaymentsResponse,
   RecordManualPaymentRequest,
-  RecordManualPaymentResponse
+  RecordManualPaymentResponse,
+  RecordManualProgramPaymentRequest,
+  RecordManualProgramPaymentResponse
 } from '../api/manual-payment.contract'
 import {
   buildCancelManualPaymentCall,
   buildListAppointmentPaymentsCall,
-  buildRecordManualPaymentCall
+  buildRecordManualPaymentCall,
+  buildRecordManualProgramPaymentCall
 } from '../api/manual-payment.request'
 
 export async function recordManualPayment(
@@ -41,6 +44,17 @@ export async function cancelManualPayment(
 ): Promise<CancelManualPaymentResponse> {
   const call = buildCancelManualPaymentCall(paymentId)
   return await apiFetch<CancelManualPaymentResponse>(call.path, {
+    method: call.options.method,
+    withAuth: call.options.withAuth,
+    body
+  })
+}
+
+export async function recordManualProgramPayment(
+  body: RecordManualProgramPaymentRequest
+): Promise<RecordManualProgramPaymentResponse> {
+  const call = buildRecordManualProgramPaymentCall()
+  return await apiFetch<RecordManualProgramPaymentResponse>(call.path, {
     method: call.options.method,
     withAuth: call.options.withAuth,
     body

@@ -252,6 +252,10 @@ if (!contract) {
     assertRoute(paths, normalizeIdPath(listPaymentsCall.path), listPaymentsCall.options.method.toLowerCase(), 'manual-payment.request.ts')
     const cancelCall = manualRequests.buildCancelManualPaymentCall('00000000-0000-0000-0000-000000000000')
     assertRoute(paths, normalizeIdPath(cancelCall.path), cancelCall.options.method.toLowerCase(), 'manual-payment.request.ts')
+    const programPaymentCall = manualRequests.buildRecordManualProgramPaymentCall()
+    assertRoute(paths, normalizeIdPath(programPaymentCall.path), programPaymentCall.options.method.toLowerCase(), 'manual-payment.request.ts')
+    assertRoute(paths, '/provider/programs', 'get', 'provider-programs.service.ts')
+    assertRoute(paths, '/provider/clients/{clientProfileId}/payments', 'get', 'provider-client-payments.service.ts')
 
     // `GET /provider/pricing/consultations` n'a pas de builder dans cette
     // feature : le tarif pré-rempli vient de `useProviderCalendar`, qui appelle
@@ -267,7 +271,8 @@ if (!contract) {
     const declared = new Set([
       normalizeIdPath(recordCall.path),
       normalizeIdPath(listPaymentsCall.path),
-      normalizeIdPath(cancelCall.path)
+      normalizeIdPath(cancelCall.path),
+      normalizeIdPath(programPaymentCall.path)
     ])
     for (const literal of await providerPathsIn(path.join(root, 'app/features/manual-payments'))) {
       const normalized = normalizeIdPath(literal)

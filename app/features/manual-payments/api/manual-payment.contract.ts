@@ -25,6 +25,25 @@ export type RecordManualPaymentResponse = {
   receivedAt: string
 }
 
+// --- Paiement manuel d'un programme (phs-5-web) ------------------------------
+
+export type RecordManualProgramPaymentRequest = {
+  programId: string
+  clientProfileId: string
+  method: ManualPaymentMethod
+  receivedAt: string // ISO 8601 UTC
+  amountCents: number
+  reference?: string | null
+  providerNote?: string | null
+}
+
+export type RecordManualProgramPaymentResponse = {
+  paymentId: string
+  programSubscriptionId: string
+  amountCents: number
+  receivedAt: string
+}
+
 export const MANUAL_PAYMENT_METHOD_LABELS: Record<ManualPaymentMethod, string> = {
   bank_transfer: 'Virement',
   cheque: 'Chèque',
