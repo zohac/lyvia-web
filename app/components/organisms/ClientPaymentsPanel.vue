@@ -1,66 +1,16 @@
 <script setup lang="ts">
-import { getPaymentStatusDisplay } from '../../features/payments/domain/payment-display'
+import { summarizeClientPayments, toClientPaymentLine } from '../../features/payments/domain/client-payment-display'
 import { useClientPayments } from '../../features/payments/useClientPayments'
 
 const list = await useClientPayments()
 
-const formattedPayments = computed(() => list.payments.value.map((payment) => {
-  const status = getPaymentStatusDisplay(payment.status)
-  const amount = new Intl.NumberFormat('fr-FR', {
-    style: 'currency',
-    currency: payment.currency
-  }).format(payment.amountCents / 100)
+const lines = computed(() => list.payments.value.map(toClientPaymentLine))
 
-  const date = new Date(payment.createdAt)
-  const dateLong = new Intl.DateTimeFormat('fr-FR', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric'
-  }).format(date)
+// Totals only count real cash-ins: a cancelled line is listed but never
+// presented as money received (phs-6-web).
+const summary = computed(() => summarizeClientPayments(list.payments.value))
 
-  const time = new Intl.DateTimeFormat('fr-FR', {
-    hour: '2-digit',
-    minute: '2-digit'
-  }).format(date)
-
-  return {
-    ...payment,
-    status,
-    amount,
-    dateLong,
-    time
-  }
-}))
-
-const totalPaidFormatted = computed(() => {
-  const succeeded = list.payments.value.filter(p => p.status === 'succeeded')
-  if (!succeeded.length) return '0 €'
-
-  const total = succeeded.reduce((sum, p) => sum + p.amountCents, 0)
-  return new Intl.NumberFormat('fr-FR', {
-    style: 'currency',
-    currency: succeeded[0]?.currency ?? 'EUR'
-  }).format(total / 100)
-})
-
-const lastPaymentDate = computed(() => {
-  const succeeded = list.payments.value.filter(p => p.status === 'succeeded')
-  if (!succeeded.length) return '—'
-
-  const sorted = succeeded.sort((a, b) =>
-    new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-  )
-
-  const lastPayment = sorted[0]
-  if (!lastPayment) return '—'
-
-  return new Intl.DateTimeFormat('fr-FR', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric'
-  }).format(new Date(lastPayment.createdAt))
-})
+const lastPaymentLabel = computed(() => summary.value.lastPaymentDate ?? '—')
 
 type StatusTone = 'success' | 'danger' | 'neutral'
 
@@ -165,7 +115,7 @@ function openReceipt(url: string) {
                 Total réglé
               </p>
               <p class="text-2xl font-semibold text-[color:var(--color-text-primary)]">
-                {{ totalPaidFormatted }}
+                {{ summary.totalLabel }}
               </p>
             </div>
           </div>
@@ -184,7 +134,7 @@ function openReceipt(url: string) {
                 Dernier paiement
               </p>
               <p class="text-lg font-semibold text-[color:var(--color-text-primary)]">
-                {{ lastPaymentDate }}
+                {{ lastPaymentLabel }}
               </p>
             </div>
           </div>
@@ -243,8 +193,9 @@ function openReceipt(url: string) {
             </thead>
             <tbody class="divide-y divide-[color:var(--color-border-subtle)]">
               <tr
-                v-for="payment in formattedPayments"
+                v-for="payment in lines"
                 :key="payment.id"
+                :data-payment-id="payment.id"
                 class="transition-colors hover:bg-[color:var(--color-surface-page)]"
               >
                 <td class="whitespace-nowrap px-6 py-4">
@@ -254,23 +205,37 @@ function openReceipt(url: string) {
                       :class="getStatusIconBg(payment.status.tone)"
                     >
                       <UIcon
-                        :name="getStatusIcon(payment.status.tone)"
+                        :name="payment.isCancelled ? 'lucide:ban' : getStatusIcon(payment.status.tone)"
                         class="h-5 w-5"
-                        :class="getStatusIconColor(payment.status.tone)"
+                        :class="payment.isCancelled ? 'text-[color:var(--color-text-muted)]' : getStatusIconColor(payment.status.tone)"
                       />
                     </div>
                     <div>
                       <p class="font-medium text-[color:var(--color-text-primary)]">
-                        {{ payment.dateLong }}
+                        {{ payment.paymentDate }}
                       </p>
-                      <p class="text-xs text-[color:var(--color-text-muted)]">
-                        {{ payment.time }}
+                      <p
+                        v-if="payment.cancelledDate"
+                        class="text-xs text-[color:var(--color-error-600)]"
+                      >
+                        Annulé le {{ payment.cancelledDate }}
+                      </p>
+                      <p
+                        v-if="payment.methodLabel"
+                        class="text-xs text-[color:var(--color-text-muted)]"
+                      >
+                        {{ payment.methodLabel }}
                       </p>
                     </div>
                   </div>
                 </td>
                 <td class="whitespace-nowrap px-6 py-4">
-                  <span class="text-lg font-semibold text-[color:var(--color-text-primary)]">
+                  <span
+                    class="text-lg font-semibold"
+                    :class="payment.isCancelled
+                      ? 'text-[color:var(--color-text-muted)] line-through'
+                      : 'text-[color:var(--color-text-primary)]'"
+                  >
                     {{ payment.amount }}
                   </span>
                 </td>
@@ -289,20 +254,26 @@ function openReceipt(url: string) {
                 </td>
                 <td class="whitespace-nowrap px-6 py-4 text-right">
                   <UButton
-                    v-if="payment.receiptUrl"
+                    v-if="payment.receipt.kind === 'link'"
                     variant="soft"
                     color="neutral"
                     size="xs"
                     trailing-icon="i-lucide-external-link"
-                    @click="openReceipt(payment.receiptUrl)"
+                    @click="openReceipt(payment.receipt.url)"
                   >
                     Voir le reçu
                   </UButton>
                   <span
+                    v-else-if="payment.receipt.kind === 'unavailable'"
+                    class="text-xs text-[color:var(--color-brand-muted)]"
+                  >
+                    Reçu non disponible
+                  </span>
+                  <span
                     v-else
                     class="text-xs text-[color:var(--color-brand-muted)]"
                   >
-                    {{ payment.status.tone === 'success' ? 'Bientôt disponible' : '—' }}
+                    Paiement hors Stripe
                   </span>
                 </td>
               </tr>
@@ -341,8 +312,9 @@ function openReceipt(url: string) {
         </h2>
 
         <UCard
-          v-for="payment in formattedPayments"
+          v-for="payment in lines"
           :key="payment.id"
+          :data-payment-id="payment.id"
           class="rounded-3xl bg-[color:var(--color-surface-card)]"
         >
           <div class="flex items-start justify-between gap-4">
@@ -352,17 +324,34 @@ function openReceipt(url: string) {
                 :class="getStatusIconBg(payment.status.tone)"
               >
                 <UIcon
-                  :name="getStatusIcon(payment.status.tone)"
+                  :name="payment.isCancelled ? 'lucide:ban' : getStatusIcon(payment.status.tone)"
                   class="h-5 w-5"
-                  :class="getStatusIconColor(payment.status.tone)"
+                  :class="payment.isCancelled ? 'text-[color:var(--color-text-muted)]' : getStatusIconColor(payment.status.tone)"
                 />
               </div>
               <div>
-                <p class="text-lg font-semibold text-[color:var(--color-text-primary)]">
+                <p
+                  class="text-lg font-semibold"
+                  :class="payment.isCancelled
+                    ? 'text-[color:var(--color-text-muted)] line-through'
+                    : 'text-[color:var(--color-text-primary)]'"
+                >
                   {{ payment.amount }}
                 </p>
                 <p class="text-sm text-[color:var(--color-text-muted)]">
-                  {{ payment.dateLong }}
+                  {{ payment.paymentDate }}
+                </p>
+                <p
+                  v-if="payment.methodLabel"
+                  class="text-xs text-[color:var(--color-text-muted)]"
+                >
+                  {{ payment.methodLabel }}
+                </p>
+                <p
+                  v-if="payment.cancelledDate"
+                  class="text-xs text-[color:var(--color-error-600)]"
+                >
+                  Annulé le {{ payment.cancelledDate }}
                 </p>
               </div>
             </div>
@@ -377,25 +366,30 @@ function openReceipt(url: string) {
           </div>
 
           <div
-            v-if="payment.receiptUrl || payment.status.tone === 'success'"
             class="mt-4 flex items-center justify-between border-t border-[color:var(--color-border-subtle)] pt-4"
           >
             <span class="text-sm text-[color:var(--color-text-muted)]">Reçu</span>
             <UButton
-              v-if="payment.receiptUrl"
+              v-if="payment.receipt.kind === 'link'"
               variant="soft"
               color="neutral"
               size="xs"
               trailing-icon="i-lucide-external-link"
-              @click="openReceipt(payment.receiptUrl)"
+              @click="openReceipt(payment.receipt.url)"
             >
-              Télécharger
+              Voir le reçu
             </UButton>
+            <span
+              v-else-if="payment.receipt.kind === 'unavailable'"
+              class="text-xs text-[color:var(--color-brand-muted)]"
+            >
+              Reçu non disponible
+            </span>
             <span
               v-else
               class="text-xs text-[color:var(--color-brand-muted)]"
             >
-              Bientôt disponible
+              Paiement hors Stripe
             </span>
           </div>
         </UCard>
@@ -436,7 +430,7 @@ function openReceipt(url: string) {
               À propos des reçus
             </h3>
             <p class="mt-1 text-sm text-[color:var(--color-text-secondary)]">
-              Les reçus sont générés par Stripe et peuvent prendre quelques minutes à être disponibles après un paiement réussi. Vous pouvez les télécharger pour vos justificatifs.
+              Les reçus sont générés par Stripe et peuvent prendre quelques minutes à être disponibles après un paiement réussi. Un règlement hors Stripe (virement, chèque, espèces) ne génère pas de reçu Stripe. Vous pouvez télécharger vos reçus pour vos justificatifs.
             </p>
           </div>
         </div>

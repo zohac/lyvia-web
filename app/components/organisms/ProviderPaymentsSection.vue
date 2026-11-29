@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { getPaymentStatusDisplay, isCancelledPayment, resolvePaymentNetDisplay } from '../../features/payments/domain/payment-display'
+import { resolvePaymentNetDisplay, resolvePaymentStatusDisplay, type PaymentStatusDisplay } from '../../features/payments/domain/payment-display'
 import {
   formatCentsToCurrency,
   formatProviderPaymentAmounts
@@ -69,15 +69,14 @@ const STATUS_PILL: Record<'success' | 'danger' | 'neutral', { wrap: string, dot:
   }
 }
 
-function statusPill(tone: ReturnType<typeof getPaymentStatusDisplay>['tone']) {
+function statusPill(tone: PaymentStatusDisplay['tone']) {
   return STATUS_PILL[tone] ?? STATUS_PILL.neutral
 }
 
 const formattedPayments = computed(() => props.payments.map((payment) => {
-  const cancelled = isCancelledPayment(payment)
-  const status = cancelled
-    ? { label: 'Annulé', tone: 'danger' as const }
-    : getPaymentStatusDisplay(payment.status)
+  // One resolution for the badge: `cancelledAt` outranks `status` and the
+  // label/tone pair lives in the domain (AGENTS §11.6, second machine).
+  const status = resolvePaymentStatusDisplay(payment)
   const amounts = formatProviderPaymentAmounts(payment)
   // "Vous recevez": manual = its amount (fees at 0), Stripe = its net or "—" while
   // the fee is unknown, cancelled = nothing received. One rule, in the domain.

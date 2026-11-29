@@ -6,6 +6,22 @@ export type PaymentStatusDisplay = {
   tone: 'neutral' | 'success' | 'danger'
 }
 
+/**
+ * Status shown for a payment line — the ONE resolution every consumer uses
+ * (`PaymentLine`, `ProviderPaymentsSection`, the client panel).
+ *
+ * A cancelled manual payment keeps `status = 'succeeded'` (`phs-1-api`
+ * decision b): `cancelledAt` is the only marker, and it outranks the status —
+ * a cancelled line must never read « Payé ».
+ */
+export function resolvePaymentStatusDisplay(payment: {
+  status: PaymentStatus
+  cancelledAt?: string | null
+}): PaymentStatusDisplay {
+  if (isCancelledPayment(payment)) return { label: 'Annulé', tone: 'danger' }
+  return getPaymentStatusDisplay(payment.status)
+}
+
 export function getPaymentStatusDisplay(status: PaymentStatus): PaymentStatusDisplay {
   switch (status) {
     case 'pending':

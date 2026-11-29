@@ -113,11 +113,15 @@
 import type { PaymentDisplayItem } from '../../features/clients/api/clients.contract'
 import {
   formatAmountCents,
-  formatPaymentDate,
-  getPaymentStatusMeta
+  formatPaymentDate
 } from '../../features/clients/domain/clients'
 import { paymentMethodLabel } from '../../features/manual-payments/api/manual-payment.contract'
-import { isCancelledPayment, resolvePaymentNetDisplay } from '../../features/payments/domain/payment-display'
+import {
+  isCancelledPayment,
+  resolvePaymentNetDisplay,
+  resolvePaymentStatusDisplay,
+  type PaymentStatusDisplay
+} from '../../features/payments/domain/payment-display'
 
 const props = withDefaults(
   defineProps<{
@@ -134,12 +138,22 @@ const props = withDefaults(
 const isCancelled = computed(() => isCancelledPayment(props.payment))
 const isManual = computed(() => props.payment.source === 'manual')
 
-const statusMeta = computed(() => {
-  if (isCancelled.value) {
-    return { label: 'Annulé', color: 'error' as const }
-  }
-  return getPaymentStatusMeta(props.payment.status)
-})
+// The badge label/tone and the "cancelled" precedence live in the domain: the
+// same resolution serves this line, the provider table and the client panel.
+// `neutral` only ever means « En attente » here (a failed payment is `danger`,
+// a cancelled one `danger` too), and this line has always shown that badge in
+// `warning`: the shared tone must not repaint it.
+const BADGE_COLOR: Record<PaymentStatusDisplay['tone'], 'success' | 'error' | 'warning'> = {
+  success: 'success',
+  danger: 'error',
+  neutral: 'warning'
+}
+
+const statusDisplay = computed(() => resolvePaymentStatusDisplay(props.payment))
+const statusMeta = computed(() => ({
+  label: statusDisplay.value.label,
+  color: BADGE_COLOR[statusDisplay.value.tone]
+}))
 const formattedAmount = computed(() => formatAmountCents(props.payment.amountCents, props.payment.currency))
 const formattedDate = computed(() => {
   if (isCancelled.value && props.payment.cancelledAt) {
