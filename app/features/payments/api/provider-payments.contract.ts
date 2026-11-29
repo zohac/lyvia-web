@@ -9,6 +9,14 @@ export type ProviderPaymentClient = {
 export type PaymentSource = 'stripe' | 'manual'
 export type PaymentMethod = 'bank_transfer' | 'cheque' | 'cash' | null
 
+/**
+ * State of the Stripe / hors Stripe filter of the practitioner payments list.
+ *
+ * `null` means "Toutes": no `source` query parameter is sent at all (see
+ * `buildListProviderPaymentsQuery`), never `source=all`.
+ */
+export type PaymentSourceFilter = PaymentSource | null
+
 export type ProviderPaymentListItem = {
   id: string
   status: PaymentStatus

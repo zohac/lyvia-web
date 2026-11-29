@@ -3,6 +3,7 @@ import ProviderPaymentsSection from '../../components/organisms/ProviderPayments
 import { useProviderFinance } from '../../features/finance/useProviderFinance'
 import { resolvePendingFundsCard } from '../../features/finance/domain/finance-state'
 import { useProviderPayments } from '../../features/payments/useProviderPayments'
+import type { PaymentSourceFilter } from '../../features/payments/api/provider-payments.contract'
 import { useStripeLinks } from '../../features/stripe/useStripeLinks'
 
 definePageMeta({
@@ -23,7 +24,7 @@ const stripeReturnCookie = useCookie<string | null>('keova_stripe_return', {
 })
 
 const finance = await useProviderFinance()
-const paymentSource = ref<'stripe' | 'manual' | null>(null)
+const paymentSource = ref<PaymentSourceFilter>(null)
 const payments = await useProviderPayments(paymentSource)
 const stripeLinks = useStripeLinks()
 

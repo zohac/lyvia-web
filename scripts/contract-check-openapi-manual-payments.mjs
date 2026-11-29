@@ -29,7 +29,17 @@
  *     `AppointmentPaymentItemDto` ;
  *  6. il croise la requête et la réponse d'annulation avec
  *     `CancelManualPaymentDto` / `CancelManualPaymentResponseDto`, **borne du
- *     motif comprise**.
+ *     motif comprise** ;
+ *  7. (`phs-4-web`) il résout `GET /provider/payments` **depuis le web** — le
+ *     chemin et le verbe sont exportés par `domain/provider-payments-query.ts` —
+ *     puis il **exécute** le builder de requête : « Toutes » doit omettre le
+ *     paramètre `source`, chaque valeur de l'énumération doit être transmise
+ *     telle quelle, et aucune valeur inventée (`all`) n'est acceptée ;
+ *  8. il croise les champs lus dans `ProviderPaymentListItem` **et** dans
+ *     `ProviderClientPaymentItem` (le type que `PaymentLine` reçoit réellement,
+ *     fiche cliente comprise) avec leurs DTO respectifs, champs requis compris ;
+ *  9. les deux volumes admin (`revenueStripe` / `revenueManual`) doivent être
+ *     présents et requis au contrat, et affichés séparément dans le panneau.
  *
  * Le boilerplate (`findContract`, `importTsModule`, `typeMembers`…) est recopié
  * ici plutôt qu'extrait : la revue de `phs-1-web` a rejeté l'extraction d'un
@@ -55,7 +65,8 @@ const PRICING_SERVICE = 'app/features/pricing/services/provider-consultation-pri
 const MACHINE = 'app/features/manual-payments/createManualPayment.ts'
 const CANCEL_MACHINE = 'app/features/manual-payments/createCancelManualPayment.ts'
 const PROVIDER_PAYMENTS_CONTRACT = 'app/features/payments/api/provider-payments.contract.ts'
-const PAYMENT_DISPLAY = 'app/features/payments/domain/payment-display.ts'
+const PROVIDER_PAYMENTS_QUERY = 'app/features/payments/domain/provider-payments-query.ts'
+const CLIENTS_CONTRACT = 'app/features/clients/api/clients.contract.ts'
 const ADMIN_ANALYTICS_PANEL = 'app/components/organisms/AdminAnalyticsPanel.vue'
 
 const contractCandidates = [
@@ -419,9 +430,17 @@ if (!contract) {
     assert.ok(Object.prototype.hasOwnProperty.call(cancelResponseSchema.properties, 'cancelledAt'),
       'cancelledAt absent de la reponse annulation')
 
-    // 8. GET /provider/payments : paramètre `source` (enum exacte de l'API).
-    const providerPaymentsPath = paths['/provider/payments']
-    assert.ok(providerPaymentsPath?.get, 'GET /provider/payments absent d\'openapi.yaml')
+    // 8. GET /provider/payments : la route est résolue DEPUIS le web (chemin et
+    // verbe exportés par le module de requête), pas recopiée ici.
+    const paymentsQuery = await importTsModule(PROVIDER_PAYMENTS_QUERY)
+    assert.equal(
+      paymentsQuery.PROVIDER_PAYMENTS_METHOD,
+      'GET',
+      'la liste des paiements praticienne n appelle plus GET'
+    )
+    const providerPaymentsRoute = normalizeIdPath(paymentsQuery.PROVIDER_PAYMENTS_PATH)
+    assertRoute(paths, providerPaymentsRoute, 'get', PROVIDER_PAYMENTS_QUERY)
+    const providerPaymentsPath = paths[providerPaymentsRoute]
     const sourceParam = (providerPaymentsPath.get.parameters ?? []).find(p => p.name === 'source' && p.in === 'query')
     assert.ok(sourceParam, 'le paramètre de requête `source` est absent de GET /provider/payments')
     const sourceEnum = [...(sourceParam.schema?.enum ?? [])].sort()
@@ -429,6 +448,35 @@ if (!contract) {
       sourceEnum,
       ['manual', 'stripe'],
       'l\'énumération `source` de GET /provider/payments a changé'
+    )
+
+    // Ce que le filtre envoie RÉELLEMENT : le builder est exécuté, pas lu.
+    // « Toutes » omet le paramètre (jamais `source=all`, absent de l'énumération).
+    assert.deepEqual(
+      paymentsQuery.buildListProviderPaymentsQuery({ limit: 20, source: null }),
+      { limit: 20 },
+      '« Toutes » doit omettre le paramètre `source`'
+    )
+    assert.ok(
+      !('source' in paymentsQuery.buildListProviderPaymentsQuery({ limit: 20, source: null })),
+      'la clé `source` est présente alors que le filtre vaut « Toutes »'
+    )
+    for (const value of sourceEnum) {
+      assert.equal(
+        paymentsQuery.buildListProviderPaymentsQuery({ limit: 20, source: value }).source,
+        value,
+        `le filtre « ${value} » n'est pas transmis tel quel au paramètre \`source\``
+      )
+    }
+    // Le service passe par ce builder : le contrôle porte donc sur la requête envoyée.
+    const providerPaymentsService = await readFile(
+      path.join(root, 'app/features/payments/services/provider-payments.service.ts'),
+      'utf8'
+    )
+    assert.ok(
+      providerPaymentsService.includes('buildListProviderPaymentsQuery(')
+      && providerPaymentsService.includes('PROVIDER_PAYMENTS_PATH'),
+      'provider-payments.service.ts ne construit plus sa requête avec le builder vérifié ici'
     )
 
     // 9. Lecture de la liste des paiements praticienne : champs lus vs contrat.
@@ -466,17 +514,47 @@ if (!contract) {
       assert.ok(webSourceValues.includes(value), `source « ${value} » du DTO non couverte par PaymentSource`)
     }
 
-    // Littéraux `method` du web (clés de PAYMENT_METHOD_LABELS) vs énumération API.
-    const paymentDisplayModule = await importTsModule(PAYMENT_DISPLAY)
-    const webMethodLabels = paymentDisplayModule.PAYMENT_METHOD_LABELS ?? {}
-    const webMethodValues = Object.keys(webMethodLabels)
-    const apiMethodEnum = providerItemSchema.properties.method?.enum ?? []
-    for (const value of webMethodValues) {
-      assert.ok(apiMethodEnum.includes(value), `méthode « ${value} » (PAYMENT_METHOD_LABELS) absente de l'énumération method du DTO`)
+    // Littéraux `method` du web vs énumération API. Le web n'a qu'une table de
+    // libellés (`phs-3-web`) : c'est elle qui doit couvrir l'énumération.
+    const webMethodValues = Object.keys(contractModule.MANUAL_PAYMENT_METHOD_LABELS ?? {}).sort()
+    const apiMethodEnum = [...(providerItemSchema.properties.method?.enum ?? [])].sort()
+    assert.deepEqual(
+      webMethodValues,
+      apiMethodEnum,
+      'MANUAL_PAYMENT_METHOD_LABELS ne couvre pas exactement l’énumération `method` du paiement praticienne'
+    )
+
+    // 9bis. La fiche cliente EST le consommateur de `PaymentLine` : les champs
+    // qu'il lit pour le mode et la mention « Annulé » sont ceux de
+    // `ProviderClientPaymentHistoryItemDto`. Sans ce croisement, renommer
+    // `cancelledAt` côté API vide l'affichage sans qu'aucun gate ne rougisse.
+    const clientPaymentSchema = schemas.ProviderClientPaymentHistoryItemDto
+    assert.ok(clientPaymentSchema?.properties, 'ProviderClientPaymentHistoryItemDto absent du contrat API')
+    const clientPaymentMembers = await typeMembers(CLIENTS_CONTRACT, 'ProviderClientPaymentItem')
+    for (const member of clientPaymentMembers) {
+      assert.ok(
+        Object.prototype.hasOwnProperty.call(clientPaymentSchema.properties, member),
+        `ProviderClientPaymentItem.${member} est lu par le web, absent du DTO API`
+      )
     }
-    for (const value of apiMethodEnum) {
-      assert.ok(webMethodValues.includes(value), `method « ${value} » du DTO non couverte par PAYMENT_METHOD_LABELS`)
+    for (const required of clientPaymentSchema.required ?? []) {
+      assert.ok(
+        clientPaymentMembers.includes(required),
+        `ProviderClientPaymentHistoryItemDto exige le champ ${required}, que ProviderClientPaymentItem ne lit pas`
+      )
     }
+    for (const field of ['source', 'method', 'receivedAt', 'cancelledAt']) {
+      assert.ok(
+        Object.prototype.hasOwnProperty.call(clientPaymentSchema.properties, field),
+        `${field} absent de ProviderClientPaymentHistoryItemDto — PaymentLine ne peut pas l'afficher`
+      )
+    }
+    const clientMethodEnum = [...(clientPaymentSchema.properties.method?.enum ?? [])].sort()
+    assert.deepEqual(
+      clientMethodEnum,
+      apiMethodEnum,
+      'l’énumération `method` de la fiche cliente diffère de celle des paiements praticienne'
+    )
 
     // 10. Admin analytics : revenueStripe / revenueManual présents et requis.
     for (const schemaName of ['AdminAnalyticsKpisDto', 'TopProviderDto', 'TenantStatDto']) {
@@ -494,7 +572,7 @@ if (!contract) {
       }
     }
 
-    // Le panneau admin doit référencer les deux volumes.
+    // Le panneau admin doit référencer les deux volumes — séparément.
     const adminPanelSource = await readFile(path.join(root, ADMIN_ANALYTICS_PANEL), 'utf8')
     assert.ok(
       adminPanelSource.includes('revenueStripe'),
@@ -503,6 +581,11 @@ if (!contract) {
     assert.ok(
       adminPanelSource.includes('revenueManual'),
       'AdminAnalyticsPanel ne référence pas revenueManual'
+    )
+    assert.ok(
+      /label="Revenus Stripe"[\s\S]{0,120}?revenueStripe/.test(adminPanelSource)
+      && /label="Revenus hors Stripe"[\s\S]{0,120}?revenueManual/.test(adminPanelSource),
+      'les deux volumes admin ne sont plus affichés séparément, chacun sous son libellé'
     )
 
     console.log('contract:check: manual-payments — OK')

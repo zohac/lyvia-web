@@ -1,5 +1,18 @@
+/**
+ * `phs-4-web` — `PaymentLine` : le mode, le net et la mention « Annulé » d'un
+ * paiement, rendus par le vrai SFC (AGENTS §11.6 : un test monté, pas une regex
+ * sur la source).
+ *
+ * Mutation tuées :
+ * - retirer `resolvePaymentNetDisplay` de `PaymentLine` (revenir à
+ *   `formatNetAmountCents`) → le net d'une ligne manuelle devient « — » ;
+ * - retirer la branche `isCancelled` du statut → la ligne annulée repasse
+ *   « Payé » ;
+ * - annoncer le net d'une ligne annulée → le test « pas d'encaissement » rougit ;
+ * - nommer le mode d'une ligne Stripe → « Carte » apparaît sous la date.
+ */
 import * as assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { describe } from 'node:test'
 
 import * as Vue from 'vue'
 import { renderSfc } from '../helpers/render-sfc'
@@ -11,7 +24,7 @@ const STUBS = {
   UBadge: {
     name: 'UBadge',
     setup(_props: unknown, { slots }: { slots: { default?: () => Vue.VNodeChild } }) {
-      return () => Vue.h('span', {}, slots.default?.() ?? [])
+      return () => Vue.h('span', { 'data-badge': '' }, slots.default?.() ?? [])
     }
   },
   UButton: {
@@ -56,42 +69,95 @@ function stripePayment(overrides: Record<string, unknown> = {}) {
   }
 }
 
-test('PaymentLine — ligne manuelle affiche le mode et un net égal au brut', async () => {
+async function render(payment: Record<string, unknown>): Promise<string> {
   const html = await renderSfc(COMPONENT, {
     stubs: STUBS,
     globals: { ...Vue },
-    props: { payment: manualPayment() }
+    props: { payment }
   })
-  assert.match(html, /Virement/)
-  assert.match(html, /80,00/)
-  assert.doesNotMatch(html, /Vous recevez[^<]*—/)
+  // Les commentaires de template contiennent les libellés (« Vous recevez ») et
+  // feraient passer une assertion négative pour un rendu : on les retire.
+  return html.replace(/<!--[\s\S]*?-->/g, '')
+}
+
+/** « Vous recevez » suivi de son montant, sur la même ligne rendue. */
+function netLine(html: string): string | null {
+  const match = /Vous recevez[\s\S]{0,200}?<\/p>/.exec(html)
+  return match ? match[0] : null
+}
+
+describe('PaymentLine — paiement manuel', () => {
+  test('affiche le montant en net (frais à 0), jamais « — »', async () => {
+    const html = await render(manualPayment())
+
+    assert.match(html, /80,00/)
+    const net = netLine(html)
+    assert.ok(net, 'la ligne « Vous recevez » doit être rendue pour un paiement manuel')
+    assert.match(net!, /80,00/)
+    assert.doesNotMatch(net!, /—/)
+  })
+
+  test('un net absent du payload tombe sur le montant, jamais « — »', async () => {
+    const html = await render(manualPayment({ netAmountCents: undefined }))
+    const net = netLine(html)
+    assert.ok(net)
+    assert.match(net!, /80,00/)
+  })
+
+  for (const [method, label] of Object.entries({ bank_transfer: 'Virement', cheque: 'Chèque', cash: 'Espèces' })) {
+    test(`nomme le mode « ${label} »`, async () => {
+      const html = await render(manualPayment({ method }))
+      assert.match(html, new RegExp(label))
+    })
+  }
+
+  test('ne propose pas de reçu pour un paiement hors Stripe', async () => {
+    const html = await render(manualPayment())
+    assert.doesNotMatch(html, /Reçu non disponible/)
+    assert.doesNotMatch(html, /Voir le reçu/)
+  })
 })
 
-test('PaymentLine — ligne Stripe garde son net calculé', async () => {
-  const html = await renderSfc(COMPONENT, {
-    stubs: STUBS,
-    globals: { ...Vue },
-    props: { payment: stripePayment() }
+describe('PaymentLine — paiement Stripe', () => {
+  test('garde son net calculé', async () => {
+    const html = await render(stripePayment())
+    const net = netLine(html)
+    assert.ok(net)
+    assert.match(net!, /75,00/)
   })
-  assert.match(html, /75,00/)
+
+  test('garde « — » quand les frais Stripe sont inconnus (aucune invention)', async () => {
+    const html = await render(stripePayment({ netAmountCents: null }))
+    const net = netLine(html)
+    assert.ok(net, 'la ligne « Vous recevez » reste affichée avec un net inconnu')
+    assert.match(net!, /—/)
+    assert.doesNotMatch(net!, /80,00/)
+  })
+
+  test('n\'affiche aucun mode (le mode est nul pour Stripe)', async () => {
+    const html = await render(stripePayment())
+    assert.doesNotMatch(html, /Carte/)
+    assert.doesNotMatch(html, /Virement/)
+  })
 })
 
-test('PaymentLine — ligne annulée marquée Annulé', async () => {
-  const html = await renderSfc(COMPONENT, {
-    stubs: STUBS,
-    globals: { ...Vue },
-    props: { payment: manualPayment({ cancelledAt: '2026-11-03T10:00:00.000Z' }) }
+describe('PaymentLine — paiement annulé', () => {
+  test('affiche « Annulé » et la date d\'annulation', async () => {
+    const html = await render(manualPayment({ cancelledAt: '2026-11-03T10:00:00.000Z' }))
+    assert.match(html, /data-badge[^>]*>Annulé/)
+    assert.match(html, /3 novembre 2026/)
+    assert.doesNotMatch(html, /1 novembre 2026/)
   })
-  assert.match(html, /Annulé/)
-})
 
-test('PaymentLine — ligne manuelle avec net null affiche le brut (jamais —)', async () => {
-  const html = await renderSfc(COMPONENT, {
-    stubs: STUBS,
-    globals: { ...Vue },
-    props: { payment: manualPayment({ netAmountCents: undefined }) }
+  test('n\'est pas annoncé comme un encaissement', async () => {
+    const html = await render(manualPayment({ cancelledAt: '2026-11-03T10:00:00.000Z' }))
+    assert.equal(netLine(html), null, 'aucune ligne « Vous recevez » pour un paiement annulé')
+    assert.doesNotMatch(html, /Vous recevez/)
+    assert.match(html, /non encaissé/)
   })
-  assert.match(html, /80,00/)
-  // Le net affiché (Vous recevez) ne doit pas être « — ».
-  assert.doesNotMatch(html, /Vous recevez[^<]*—/)
+
+  test('reste dans la liste avec son montant enregistré', async () => {
+    const html = await render(manualPayment({ cancelledAt: '2026-11-03T10:00:00.000Z' }))
+    assert.match(html, /80,00/)
+  })
 })

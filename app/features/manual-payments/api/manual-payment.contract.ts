@@ -79,7 +79,7 @@ export type ListAppointmentPaymentsResponse = {
  * un mode nul ou inconnu, le tiroir « Hors Stripe »).
  */
 export function paymentMethodLabel(
-  payment: Pick<AppointmentPaymentItem, 'source' | 'method'>
+  payment: { source?: 'stripe' | 'manual' | null, method?: ManualPaymentMethod | null }
 ): string {
   if (payment.source === 'stripe') return 'Stripe'
   return payment.method ? MANUAL_PAYMENT_METHOD_LABELS[payment.method] : 'Hors Stripe'

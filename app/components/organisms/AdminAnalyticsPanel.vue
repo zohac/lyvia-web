@@ -16,7 +16,7 @@
     >
       <div class="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
         <USkeleton
-          v-for="i in 4"
+          v-for="i in 6"
           :key="i"
           class="h-32 rounded-3xl"
         />
