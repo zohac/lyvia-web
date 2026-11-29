@@ -54,6 +54,9 @@ const REQUEST_CONTRACT = 'app/features/manual-payments/api/manual-payment.contra
 const PRICING_SERVICE = 'app/features/pricing/services/provider-consultation-pricing.service.ts'
 const MACHINE = 'app/features/manual-payments/createManualPayment.ts'
 const CANCEL_MACHINE = 'app/features/manual-payments/createCancelManualPayment.ts'
+const PROVIDER_PAYMENTS_CONTRACT = 'app/features/payments/api/provider-payments.contract.ts'
+const PAYMENT_DISPLAY = 'app/features/payments/domain/payment-display.ts'
+const ADMIN_ANALYTICS_PANEL = 'app/components/organisms/AdminAnalyticsPanel.vue'
 
 const contractCandidates = [
   process.env.LYVIA_API_PATH,
@@ -415,6 +418,92 @@ if (!contract) {
     }
     assert.ok(Object.prototype.hasOwnProperty.call(cancelResponseSchema.properties, 'cancelledAt'),
       'cancelledAt absent de la reponse annulation')
+
+    // 8. GET /provider/payments : paramètre `source` (enum exacte de l'API).
+    const providerPaymentsPath = paths['/provider/payments']
+    assert.ok(providerPaymentsPath?.get, 'GET /provider/payments absent d\'openapi.yaml')
+    const sourceParam = (providerPaymentsPath.get.parameters ?? []).find(p => p.name === 'source' && p.in === 'query')
+    assert.ok(sourceParam, 'le paramètre de requête `source` est absent de GET /provider/payments')
+    const sourceEnum = [...(sourceParam.schema?.enum ?? [])].sort()
+    assert.deepEqual(
+      sourceEnum,
+      ['manual', 'stripe'],
+      'l\'énumération `source` de GET /provider/payments a changé'
+    )
+
+    // 9. Lecture de la liste des paiements praticienne : champs lus vs contrat.
+    const providerItemSchema = schemas.ProviderPaymentListItemDto
+    assert.ok(providerItemSchema?.properties, 'ProviderPaymentListItemDto absent du contrat API')
+    const providerItemMembers = await typeMembers(PROVIDER_PAYMENTS_CONTRACT, 'ProviderPaymentListItem')
+    for (const member of providerItemMembers) {
+      assert.ok(
+        Object.prototype.hasOwnProperty.call(providerItemSchema.properties, member),
+        `ProviderPaymentListItem.${member} est lu par le web, absent du DTO API`
+      )
+    }
+    for (const required of providerItemSchema.required ?? []) {
+      assert.ok(
+        providerItemMembers.includes(required),
+        `ProviderPaymentListItemDto exige le champ ${required}, que ProviderPaymentListItem ne lit pas`
+      )
+    }
+    // Champs critiques pour cette story.
+    for (const field of ['source', 'method', 'receivedAt', 'cancelledAt', 'netAmountCents']) {
+      assert.ok(
+        Object.prototype.hasOwnProperty.call(providerItemSchema.properties, field),
+        `${field} absent de ProviderPaymentListItemDto`
+      )
+    }
+
+    // Littéraux `source` du web vs énumération API.
+    // On dérive les littéraux depuis le type alias exporté `PaymentSource`.
+    const webSourceValues = await typeLiterals(PROVIDER_PAYMENTS_CONTRACT, 'PaymentSource')
+    const apiProviderSourceEnum = providerItemSchema.properties.source?.enum ?? []
+    for (const value of webSourceValues) {
+      assert.ok(apiProviderSourceEnum.includes(value), `PaymentSource « ${value} » absent de l'énumération source du DTO`)
+    }
+    for (const value of apiProviderSourceEnum) {
+      assert.ok(webSourceValues.includes(value), `source « ${value} » du DTO non couverte par PaymentSource`)
+    }
+
+    // Littéraux `method` du web (clés de PAYMENT_METHOD_LABELS) vs énumération API.
+    const paymentDisplayModule = await importTsModule(PAYMENT_DISPLAY)
+    const webMethodLabels = paymentDisplayModule.PAYMENT_METHOD_LABELS ?? {}
+    const webMethodValues = Object.keys(webMethodLabels)
+    const apiMethodEnum = providerItemSchema.properties.method?.enum ?? []
+    for (const value of webMethodValues) {
+      assert.ok(apiMethodEnum.includes(value), `méthode « ${value} » (PAYMENT_METHOD_LABELS) absente de l'énumération method du DTO`)
+    }
+    for (const value of apiMethodEnum) {
+      assert.ok(webMethodValues.includes(value), `method « ${value} » du DTO non couverte par PAYMENT_METHOD_LABELS`)
+    }
+
+    // 10. Admin analytics : revenueStripe / revenueManual présents et requis.
+    for (const schemaName of ['AdminAnalyticsKpisDto', 'TopProviderDto', 'TenantStatDto']) {
+      const schema = schemas[schemaName]
+      assert.ok(schema?.properties, `${schemaName} absent du contrat API`)
+      for (const field of ['revenueStripe', 'revenueManual']) {
+        assert.ok(
+          Object.prototype.hasOwnProperty.call(schema.properties, field),
+          `${field} absent de ${schemaName}`
+        )
+        assert.ok(
+          (schema.required ?? []).includes(field),
+          `${field} doit être requis dans ${schemaName}`
+        )
+      }
+    }
+
+    // Le panneau admin doit référencer les deux volumes.
+    const adminPanelSource = await readFile(path.join(root, ADMIN_ANALYTICS_PANEL), 'utf8')
+    assert.ok(
+      adminPanelSource.includes('revenueStripe'),
+      'AdminAnalyticsPanel ne référence pas revenueStripe'
+    )
+    assert.ok(
+      adminPanelSource.includes('revenueManual'),
+      'AdminAnalyticsPanel ne référence pas revenueManual'
+    )
 
     console.log('contract:check: manual-payments — OK')
   } catch (error) {

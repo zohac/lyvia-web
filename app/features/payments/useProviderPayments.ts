@@ -2,7 +2,9 @@ import type { ProviderPaymentListItem } from './api/provider-payments.contract'
 import { mapClientPaymentsErrorToMessage } from './api/client-payments-error'
 import { listProviderPayments } from './services/provider-payments.service'
 
-export async function useProviderPayments() {
+export type PaymentSourceFilter = 'stripe' | 'manual' | null
+
+export async function useProviderPayments(source?: Ref<PaymentSourceFilter>) {
   const pending = ref(true)
   const errorMessage = ref<string | null>(null)
   const payments = ref<ProviderPaymentListItem[]>([])
@@ -11,12 +13,16 @@ export async function useProviderPayments() {
   const loadMorePending = ref(false)
   const loadMoreErrorMessage = ref<string | null>(null)
 
+  function currentSource(): 'stripe' | 'manual' | undefined {
+    return source?.value ?? undefined
+  }
+
   async function refresh() {
     pending.value = true
     errorMessage.value = null
 
     try {
-      const response = await listProviderPayments({ limit: 20 })
+      const response = await listProviderPayments({ limit: 20, source: currentSource() })
       payments.value = response.payments
       nextCursor.value = response.page.nextCursor
     } catch (err) {
@@ -34,7 +40,7 @@ export async function useProviderPayments() {
     loadMoreErrorMessage.value = null
 
     try {
-      const response = await listProviderPayments({ limit: 20, cursor: nextCursor.value })
+      const response = await listProviderPayments({ limit: 20, cursor: nextCursor.value, source: currentSource() })
       payments.value = [...payments.value, ...response.payments]
       nextCursor.value = response.page.nextCursor
     } catch (err) {
@@ -45,6 +51,12 @@ export async function useProviderPayments() {
   }
 
   await refresh()
+
+  if (source) {
+    watch(source, () => {
+      void refresh()
+    })
+  }
 
   return {
     pending,

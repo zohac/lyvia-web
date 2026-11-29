@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { getPaymentStatusDisplay } from '../../features/payments/domain/payment-display'
+import { getPaymentStatusDisplay, PAYMENT_METHOD_LABELS } from '../../features/payments/domain/payment-display'
 import {
   formatCentsToCurrency,
   formatProviderPaymentAmounts
@@ -13,13 +13,21 @@ type Props = {
   nextCursor: string | null
   loadMorePending: boolean
   loadMoreErrorMessage: string | null
+  source?: 'stripe' | 'manual' | null
 }
 
 const props = defineProps<Props>()
 
 const emit = defineEmits<{
   (event: 'refresh' | 'loadMore'): void
+  (event: 'update:source', value: 'stripe' | 'manual' | null): void
 }>()
+
+const sourceOptions: Array<{ value: 'stripe' | 'manual' | null, label: string }> = [
+  { value: null, label: 'Toutes' },
+  { value: 'stripe', label: 'Stripe' },
+  { value: 'manual', label: 'Hors Stripe' }
+]
 
 const expandedId = ref<string | null>(null)
 
@@ -52,25 +60,23 @@ function statusPill(tone: ReturnType<typeof getPaymentStatusDisplay>['tone']) {
 }
 
 const formattedPayments = computed(() => props.payments.map((payment) => {
-  const status = getPaymentStatusDisplay(payment.status)
+  const status = payment.cancelledAt
+    ? { label: 'Annulé', tone: 'danger' as const }
+    : getPaymentStatusDisplay(payment.status)
   const amounts = formatProviderPaymentAmounts(payment)
+  if (payment.source === 'manual' && amounts.net === null) {
+    (amounts as { net: string | null }).net = formatCentsToCurrency(payment.amountCents, payment.currency)
+  }
 
   const paymentDate = new Intl.DateTimeFormat('fr-FR', {
     day: '2-digit',
     month: 'short',
     year: '2-digit'
-  }).format(new Date(payment.createdAt))
+  }).format(new Date(payment.receivedAt ?? payment.createdAt))
 
-  let appointmentWhen: string | null = null
-  if (payment.appointmentScheduledAt) {
-    appointmentWhen = new Intl.DateTimeFormat('fr-FR', {
-      day: '2-digit',
-      month: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'Europe/Paris'
-    }).format(new Date(payment.appointmentScheduledAt))
-  }
+  const methodLabel = payment.source === 'manual'
+    ? (payment.method ? (PAYMENT_METHOD_LABELS[payment.method] ?? 'Hors Stripe') : 'Hors Stripe')
+    : 'Carte bancaire'
 
   // "Frais" column: the fees KNOWN so far. When the Stripe fee is not yet
   // available, only the Keova commission is deducted and the total is not final
@@ -95,7 +101,7 @@ const formattedPayments = computed(() => props.payments.map((payment) => {
     feesKnown,
     net: amounts.net,
     paymentDate,
-    appointmentWhen
+    methodLabel
   }
 }))
 
@@ -125,18 +131,35 @@ function openReceipt(url: string) {
           </p>
         </div>
       </div>
-      <UButton
-        variant="outline"
-        color="neutral"
-        :loading="pending"
-        @click="emit('refresh')"
-      >
-        <UIcon
-          name="lucide:refresh-cw"
-          class="mr-2 h-4 w-4"
-        />
-        Actualiser
-      </UButton>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="inline-flex items-center gap-1 rounded-full border border-[color:var(--color-border-subtle)] bg-[color:var(--color-surface-muted)] p-1">
+          <button
+            v-for="option in sourceOptions"
+            :key="String(option.value)"
+            type="button"
+            class="rounded-full px-3 py-1 text-xs font-medium transition-colors"
+            :class="props.source === option.value
+              ? 'bg-[color:var(--color-surface-card)] text-[color:var(--color-text-primary)] shadow-sm'
+              : 'text-[color:var(--color-text-muted)] hover:text-[color:var(--color-text-primary)]'"
+            :aria-pressed="props.source === option.value"
+            @click="emit('update:source', option.value)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+        <UButton
+          variant="outline"
+          color="neutral"
+          :loading="pending"
+          @click="emit('refresh')"
+        >
+          <UIcon
+            name="lucide:refresh-cw"
+            class="mr-2 h-4 w-4"
+          />
+          Actualiser
+        </UButton>
+      </div>
     </div>
 
     <!-- Error state -->
@@ -255,10 +278,10 @@ function openReceipt(url: string) {
                 <td class="whitespace-nowrap border-b border-[color:var(--color-border-subtle)] px-6 py-4 text-sm text-[color:var(--color-text-muted)]">
                   <div>{{ payment.paymentDate }}</div>
                   <div
-                    v-if="payment.appointmentWhen"
+                    v-if="payment.methodLabel"
                     class="mt-0.5 text-xs"
                   >
-                    RDV {{ payment.appointmentWhen }}
+                    {{ payment.methodLabel }}
                   </div>
                 </td>
 
@@ -371,7 +394,7 @@ function openReceipt(url: string) {
                         Méthode de paiement
                       </div>
                       <div class="mt-1 text-sm font-semibold text-[color:var(--color-text-primary)]">
-                        Carte bancaire
+                        {{ payment.methodLabel }}
                       </div>
                     </div>
                     <div>
@@ -382,14 +405,7 @@ function openReceipt(url: string) {
                         {{ payment.id }}
                       </div>
                     </div>
-                    <div>
-                      <div class="text-[10px] font-semibold uppercase tracking-[0.05em] text-[color:var(--color-text-muted)]">
-                        Rendez-vous
-                      </div>
-                      <div class="mt-1 text-sm font-semibold text-[color:var(--color-text-primary)]">
-                        {{ payment.appointmentWhen ?? '—' }}
-                      </div>
-                    </div>
+
                     <div>
                       <div class="text-[10px] font-semibold uppercase tracking-[0.05em] text-[color:var(--color-text-muted)]">
                         Statut

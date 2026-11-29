@@ -23,7 +23,8 @@ const stripeReturnCookie = useCookie<string | null>('keova_stripe_return', {
 })
 
 const finance = await useProviderFinance()
-const payments = await useProviderPayments()
+const paymentSource = ref<'stripe' | 'manual' | null>(null)
+const payments = await useProviderPayments(paymentSource)
 const stripeLinks = useStripeLinks()
 
 const uiState = computed(() => finance.uiState.value)
@@ -568,6 +569,8 @@ async function refreshPayments() {
           :next-cursor="payments.nextCursor.value"
           :load-more-pending="payments.loadMorePending.value"
           :load-more-error-message="payments.loadMoreErrorMessage.value"
+          :source="paymentSource"
+          @update:source="paymentSource = $event"
           @refresh="refreshPayments"
           @load-more="payments.loadMore"
         />

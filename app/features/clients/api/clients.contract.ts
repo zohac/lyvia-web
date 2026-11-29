@@ -438,6 +438,10 @@ export type PaymentDisplayItem = {
   status: PaymentStatus
   receiptUrl: string | null
   createdAt: string
+  source?: 'stripe' | 'manual'
+  method?: 'bank_transfer' | 'cheque' | 'cash' | null
+  receivedAt?: string | null
+  cancelledAt?: string | null
 }
 
 /**
