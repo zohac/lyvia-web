@@ -6,11 +6,8 @@ import { getConsultationPricePlan } from '../../features/calendar/presentation/a
 import { formatCurrency } from '../../features/analytics/helpers/format-kpi'
 import { createManualPayment } from '../../features/manual-payments/createManualPayment'
 import { recordManualPayment } from '../../features/manual-payments/services/manual-payment.service'
-import type {
-  ManualPaymentMethod,
-  RecordManualPaymentResponse
-} from '../../features/manual-payments/api/manual-payment.contract'
-import { MANUAL_PAYMENT_METHOD_LABELS } from '../../features/manual-payments/api/manual-payment.contract'
+import type { RecordManualPaymentResponse } from '../../features/manual-payments/api/manual-payment.contract'
+import ManualPaymentFormFields from '../molecules/ManualPaymentFormFields.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -30,10 +27,6 @@ const emit = defineEmits<{
 }>()
 
 const toast = useToast()
-
-/** Libellés du contrat API → `items` du sélecteur (une seule source). */
-const methodItems = (Object.keys(MANUAL_PAYMENT_METHOD_LABELS) as ManualPaymentMethod[])
-  .map(value => ({ label: MANUAL_PAYMENT_METHOD_LABELS[value], value }))
 
 /** Tarif de la séance, quand la praticienne en a un (`null` sinon). */
 const prefillAmountCents = computed(() => {
@@ -138,93 +131,10 @@ async function submit() {
     </template>
 
     <template #body>
-      <div class="grid gap-6">
-        <UAlert
-          v-if="machine.errorMessage.value"
-          color="error"
-          variant="soft"
-          title="Action impossible"
-          :description="machine.errorMessage.value"
-          icon="i-lucide-alert-circle"
-        />
-
-        <section class="rounded-lg border border-[color:var(--color-brand-subtle)] bg-[color:var(--color-surface-page)] p-5">
-          <div class="grid gap-4">
-            <UFormField
-              label="Mode de paiement"
-              name="method"
-              :ui="{ label: 'text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]' }"
-            >
-              <USelect
-                v-model="machine.method.value"
-                :items="methodItems"
-                :disabled="machine.saving.value"
-                class="w-full"
-              />
-            </UFormField>
-
-            <UFormField
-              label="Date d’encaissement"
-              name="receivedAt"
-              :error="machine.fieldErrors.value?.receivedAt"
-              :ui="{ label: 'text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]' }"
-            >
-              <UInput
-                v-model="machine.receivedAt.value"
-                type="date"
-                :disabled="machine.saving.value"
-                class="w-full"
-              />
-            </UFormField>
-
-            <UFormField
-              label="Montant (€)"
-              name="amountCents"
-              :error="machine.fieldErrors.value?.amountCents"
-              :help="AMOUNT_HELP"
-              :ui="{ label: 'text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]' }"
-            >
-              <UInput
-                v-model="machine.amountEuros.value"
-                type="text"
-                inputmode="decimal"
-                placeholder="0,00"
-                :disabled="machine.saving.value"
-                class="w-full"
-              />
-            </UFormField>
-
-            <UFormField
-              label="Référence (optionnel)"
-              name="reference"
-              :ui="{ label: 'text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]' }"
-            >
-              <UInput
-                v-model="machine.reference.value"
-                type="text"
-                :disabled="machine.saving.value"
-                :max-length="120"
-                class="w-full"
-              />
-            </UFormField>
-
-            <UFormField
-              label="Note (optionnel)"
-              name="providerNote"
-              help="N’écrivez pas de données de santé dans cette note."
-              :ui="{ label: 'text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]' }"
-            >
-              <UTextarea
-                v-model="machine.providerNote.value"
-                :rows="3"
-                :disabled="machine.saving.value"
-                :max-length="500"
-                class="w-full"
-              />
-            </UFormField>
-          </div>
-        </section>
-      </div>
+      <ManualPaymentFormFields
+        :machine="machine"
+        :amount-help="AMOUNT_HELP"
+      />
     </template>
 
     <template #footer>

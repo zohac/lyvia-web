@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import type { Ref } from 'vue'
 import { ApiFetchError } from '../../services/api/api-error'
 
 import type { ManualPaymentMethod, RecordManualPaymentRequest, RecordManualPaymentResponse, RecordManualProgramPaymentResponse } from './api/manual-payment.contract'
@@ -33,6 +34,28 @@ export interface ManualPaymentFormDependencies<TResponse> {
   prefillAmountCents: number | null
   namedMessage: (code: string | undefined) => string | null
   today?: () => string
+}
+
+/**
+ * L'état d'un formulaire de paiement manuel, indépendamment de son sujet
+ * (séance ou programme).
+ *
+ * `phs-5-web` en a besoin pour que les **deux** modales partagent un seul corps
+ * de formulaire (`components/molecules/ManualPaymentFormFields.vue`) : c'est la
+ * machine qui reste la source de vérité des champs, la molécule ne fait que les
+ * rendre. Recopier le formulaire aurait fait diverger les deux écrans — le
+ * modal de séance portait déjà un `fullscreen` mobile que la copie programme
+ * n'avait pas.
+ */
+export interface ManualPaymentFormState {
+  saving: Ref<boolean>
+  errorMessage: Ref<string | null>
+  fieldErrors: Ref<Record<string, string>>
+  method: Ref<ManualPaymentMethod>
+  receivedAt: Ref<string>
+  amountEuros: Ref<string>
+  reference: Ref<string>
+  providerNote: Ref<string>
 }
 
 function namedMessageAppointment(code: string | undefined): string | null {
@@ -70,6 +93,8 @@ function namedMessageProgram(code: string | undefined): string | null {
       return 'Cliente introuvable.'
     case 'PROGRAM_SUBSCRIPTION_ALREADY_PAID':
       return 'Ce programme est déjà réglé pour cette cliente.'
+    case 'PROGRAM_SUBSCRIPTION_CONFLICT':
+      return 'Cette cliente a déjà un abonnement actif à ce programme.'
     case 'FORBIDDEN':
       return 'Accès non autorisé.'
     case 'INVALID_REFRESH_TOKEN':
@@ -79,6 +104,32 @@ function namedMessageProgram(code: string | undefined): string | null {
   }
 }
 
+/**
+ * Noyau commun du formulaire de paiement manuel (`phs-2-web` CAP-1, partagé
+ * avec `phs-5-web` CAP-2). Calque `createVatFranchise` /
+ * `createNotificationPreferences` pour la forme (`saving` / `errorMessage` /
+ * `fieldErrors`), mais ici on soumet un formulaire plutôt que de basculer un
+ * booléen.
+ *
+ * Règles :
+ *  1. `saving` refuse un second envoi pendant la requête (le second clic est
+ *     ignoré, sans second appel réseau).
+ *  2. Le succès vient de la réponse 200, jamais d'une relecture (AGENTS §11.6) :
+ *     la machine n'appelle `record` qu'une fois et renvoie la réponse.
+ *  3. Chaque code d'erreur nommé de l'API a son message en français ; l'inconnu
+ *     retombe sur un message neutre. **Aucune chaîne de l'API n'est affichée** :
+ *     `details` n'est pas recopié dans `fieldErrors` (une `constraints` de
+ *     class-validator est en anglais et fuirait sous le champ).
+ *  4. Le montant (format, décimales, > 0) ET la date (civile réelle, pas dans le
+ *     futur) sont validés côté client avant l'appel réseau ; une saisie
+ *     invalide ne produit aucune requête et pose un message sous le champ.
+ *  5. `reset()` ne touche pas `saving` : une requête en vol garde la propriété
+ *     du formulaire jusqu'à son `finally`, sinon un reset rouvrirait le bouton
+ *     au milieu d'un envoi.
+ *  6. `setPrefill()` applique le tarif du sujet (séance, programme) quand il
+ *     arrive après l'ouverture (les tarifs sont chargés en parallèle du
+ *     calendrier) sans écraser une saisie déjà modifiée par la praticienne.
+ */
 export function createManualPaymentForm<TResponse>(deps: ManualPaymentFormDependencies<TResponse>) {
   const today = deps.today ?? todayIsoDate
   const saving = ref(false)
@@ -196,13 +247,7 @@ export function createManualPaymentForm<TResponse>(deps: ManualPaymentFormDepend
 
 export function createManualPayment(deps: CreateManualPaymentDependencies) {
   return createManualPaymentForm<RecordManualPaymentResponse>({
-    record: fields => deps.record({
-      method: fields.method,
-      receivedAt: fields.receivedAt,
-      amountCents: fields.amountCents,
-      reference: fields.reference,
-      providerNote: fields.providerNote
-    }),
+    record: deps.record,
     notify: deps.notify,
     prefillAmountCents: deps.prefillAmountCents,
     namedMessage: namedMessageAppointment,
@@ -212,13 +257,7 @@ export function createManualPayment(deps: CreateManualPaymentDependencies) {
 
 export function createManualProgramPayment(deps: CreateManualProgramPaymentDependencies) {
   return createManualPaymentForm<RecordManualProgramPaymentResponse>({
-    record: fields => deps.record({
-      method: fields.method,
-      receivedAt: fields.receivedAt,
-      amountCents: fields.amountCents,
-      reference: fields.reference,
-      providerNote: fields.providerNote
-    }),
+    record: deps.record,
     notify: deps.notify,
     prefillAmountCents: deps.prefillAmountCents,
     namedMessage: namedMessageProgram,

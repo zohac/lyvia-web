@@ -349,4 +349,12 @@ async function handleResendPaymentLink(payload: { appointmentId: string }): Prom
 onMounted(() => {
   fetchAppointments()
 })
+
+/**
+ * Relecture demandée par la fiche cliente. `phs-5-web` ajoute une annulation de
+ * paiement manuel **depuis la liste des paiements** : sans cette relecture, la
+ * séance concernée garderait sa pastille « Payé » alors que son paiement
+ * s'affiche « Annulé » juste en dessous.
+ */
+defineExpose({ reload: () => fetchAppointments() })
 </script>

@@ -55,6 +55,18 @@ const paymentLabel = computed(() => {
   return `${paymentMethodLabel(payment)} · ${formatCurrency(payment.amountCents)}`
 })
 
+/**
+ * Un paiement de programme n'a pas de séance : `appointment_id` est `NULL` dans
+ * la ligne `payments` (l'`INSERT` du paiement de programme omet la colonne), et
+ * `ProviderClientPaymentHistoryItemDto` n'expose aucun marqueur de programme —
+ * c'est donc le seul discriminant du contrat. Un `AppointmentPaymentItem` (le
+ * tiroir du calendrier) ne porte pas la clé du tout, d'où le test de présence.
+ *
+ * Le message qui en découle est une décision PO : l'annulation d'un paiement de
+ * programme annule l'abonnement et **laisse couvertes** les séances déjà
+ * réservées. Le dire « dues » les déclarerait impayées — ce que l'API ne fait
+ * pas.
+ */
 const isProgramPayment = computed(() => {
   const payment = props.payment as { appointmentId?: string | null } | null
   if (!payment) return false
@@ -94,7 +106,7 @@ function updateOpen(value: boolean) {
     <template #description>
       <p class="text-sm text-[color:var(--color-text-muted)]">
         <template v-if="isProgramPayment">
-          Action irréversible. L'abonnement est annulé ; les séances déjà réservées restent couvertes et dues. Le paiement reste affiché, marqué « annulé ».
+          Action irréversible. L'abonnement est annulé ; les séances déjà réservées restent couvertes. Le paiement reste affiché, marqué « annulé ».
         </template>
         <template v-else>
           Action irréversible. Le paiement reste affiché, marqué « annulé », et la séance repasse à « impayée ».

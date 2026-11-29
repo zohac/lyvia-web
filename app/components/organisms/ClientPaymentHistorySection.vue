@@ -105,6 +105,7 @@
             color="error"
             size="sm"
             icon="i-lucide-ban"
+            :aria-label="cancelLabel(payment)"
             @click="openCancelModal(payment)"
           >
             Annuler
@@ -135,7 +136,7 @@
     <ProviderCalendarCancelManualPaymentModal
       :open="cancelModalOpen"
       :payment="cancelPayment"
-      :timezone="timezone"
+      :time-zone="timezone"
       @update:open="cancelModalOpen = $event"
       @cancelled="handleCancelled"
     />
@@ -149,6 +150,7 @@ import type {
 } from '../../features/clients/api/clients.contract'
 import { getProviderClientPayments } from '../../features/clients/services/provider-client-payments.service'
 import { mapProviderClientsErrorToMessage } from '../../features/clients/api/clients-error'
+import { formatCurrency } from '../../features/analytics/helpers/format-kpi'
 import PaymentFilters from '../molecules/PaymentFilters.vue'
 import PaymentLine from '../molecules/PaymentLine.vue'
 import ProviderCalendarCancelManualPaymentModal from './ProviderCalendarCancelManualPaymentModal.vue'
@@ -260,6 +262,15 @@ function handleLoadMore(): void {
 function openCancelModal(payment: ProviderClientPaymentItem): void {
   cancelPayment.value = payment
   cancelModalOpen.value = true
+}
+
+/**
+ * Nom accessible du bouton : la liste peut porter plusieurs lignes, un simple
+ * « Annuler » ne dit pas laquelle (lecteur d'écran). Le montant et la date sont
+ * exactement ce que la ligne affiche.
+ */
+function cancelLabel(payment: ProviderClientPaymentItem): string {
+  return `Annuler le paiement de ${formatCurrency(payment.amountCents)}`
 }
 
 async function handleCancelled(payload: { paymentId: string, cancelledAt: string }): Promise<void> {

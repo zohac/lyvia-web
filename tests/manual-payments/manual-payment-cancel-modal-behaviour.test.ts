@@ -33,7 +33,7 @@ import type {
 import { ApiFetchError } from '../../app/services/api/api-error'
 import { renderSfc } from '../helpers/render-sfc'
 import { NUXT_UI_STUBS } from '../helpers/nuxt-ui-stubs'
-import { appointmentPayment } from './fixtures'
+import { appointmentPayment, clientPayment } from './fixtures'
 
 const MODAL = 'app/components/organisms/ProviderCalendarCancelManualPaymentModal.vue'
 const SERVICE = path.resolve(process.cwd(), 'app/features/manual-payments/services/manual-payment.service.ts')
@@ -50,7 +50,7 @@ interface Mounted {
 }
 
 async function mount(options: {
-  payment?: ReturnType<typeof appointmentPayment> | null
+  payment?: ReturnType<typeof appointmentPayment> | ReturnType<typeof clientPayment> | null
   timeZone?: string
   cancel?: (paymentId: string, body: { reason: string }) => Promise<CancelManualPaymentResponse>
 } = {}): Promise<Mounted> {
@@ -206,5 +206,31 @@ describe('manual-payments — modal d’annulation monté', () => {
       timeZone: 'America/Cayenne'
     })
     assert.match(html, /28 novembre 2026/)
+  })
+
+  test('un paiement de programme annonce l’abonnement annulé ET les séances couvertes (décision PO)', async () => {
+    // Un paiement de programme n'a pas de séance : `appointmentId === null`.
+    const { html } = await mount({ payment: clientPayment({ appointmentId: null }) })
+
+    assert.match(
+      html,
+      /abonnement est annulé ; les séances déjà réservées restent couvertes\./,
+      'la décision PO doit être dite explicitement'
+    )
+    assert.equal(
+      /repasse à « impayée »/.test(html),
+      false,
+      'une annulation de programme ne retire aucune séance : ne pas promettre l’inverse'
+    )
+    assert.equal(/et dues/.test(html), false, '« dues » déclarerait impayées des séances que l’API laisse couvertes')
+  })
+
+  test('un paiement de séance garde le message de séance, jamais celui du programme', async () => {
+    const { html } = await mount({
+      payment: clientPayment({ appointmentId: 'appt-1' })
+    })
+
+    assert.match(html, /la séance repasse à « impayée »/)
+    assert.equal(/abonnement est annulé/.test(html), false, 'aucune promesse d’abonnement sur une séance')
   })
 })

@@ -18,6 +18,7 @@ interface ManualPaymentServiceModule {
   recordManualPayment: (appointmentId: string, body: unknown) => Promise<unknown>
   listAppointmentPayments: (appointmentId: string) => Promise<unknown>
   cancelManualPayment: (paymentId: string, body: unknown) => Promise<unknown>
+  recordManualProgramPayment: (body: unknown) => Promise<unknown>
 }
 
 function transpile(file: string): string {
@@ -100,5 +101,28 @@ describe('manual-payments — service (chemin + verbe)', () => {
       withAuth: true,
       body: { reason: 'erreur de saisie' }
     }])
+  })
+
+  test('recordManualProgramPayment poste le corps intact sur /provider/payments/program', async () => {
+    const calls: Parameters<typeof loadService>[0] = []
+    const module = loadService(calls)
+
+    const body = {
+      programId: 'program-1',
+      clientProfileId: 'client-1',
+      method: 'bank_transfer',
+      receivedAt: '2026-11-28T12:00:00.000Z',
+      amountCents: 30000,
+      reference: null,
+      providerNote: null
+    }
+    await module.recordManualProgramPayment(body)
+
+    assert.deepEqual(calls, [{
+      path: '/provider/payments/program',
+      method: 'POST',
+      withAuth: true,
+      body
+    }], 'le corps part tel quel : `programId` et `clientProfileId` compris')
   })
 })

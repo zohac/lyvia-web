@@ -3,6 +3,8 @@ import type {
 } from '../../app/features/calendar/api/calendar.contract'
 import type { AppointmentPaymentItem } from '../../app/features/manual-payments/api/manual-payment.contract'
 import type { ConsultationPricePlan } from '../../app/features/consultation/api/consultation.contract'
+import type { ProgramResponse } from '../../app/features/programs/api/programs.contract'
+import type { ProviderClientPaymentItem } from '../../app/features/clients/api/clients.contract'
 
 /** Séance de consultation impayée, planifiée — le cas nominal du paiement manuel. */
 export function consultationAppointment(
@@ -51,6 +53,59 @@ export function consultationPricePlan(overrides: Partial<ConsultationPricePlan> 
     amountCents: 6000,
     bufferAfterMinutes: 0,
     isActive: true,
+    ...overrides
+  }
+}
+
+/** Programme actif de la praticienne — le sujet du paiement de `phs-5-web`. */
+export function providerProgram(overrides: Partial<ProgramResponse> = {}): ProgramResponse {
+  return {
+    id: 'program-1',
+    providerId: 'provider-1',
+    name: 'Programme Ménopause 3 mois',
+    description: 'Accompagnement sur trois mois.',
+    totalSessions: 6,
+    validityMonths: 3,
+    gracePeriodDays: 14,
+    priceCents: 30000,
+    allowInstallments: false,
+    installmentCount: null,
+    discoveryGate: false,
+    sessionDurationMinutes: 60,
+    sortOrder: 1,
+    status: 'active',
+    stripeProductId: null,
+    stripePriceId: null,
+    monthlyPriceCents: null,
+    createdAt: '2026-11-01T10:00:00.000Z',
+    ...overrides
+  }
+}
+
+/**
+ * Ligne de paiement telle que la fiche cliente la reçoit (`PaymentLine`).
+ *
+ * Un paiement de programme n'a **pas** de séance : `appointmentId` vaut `null`
+ * (l'`INSERT` du paiement de programme omet `appointment_id`). C'est le seul
+ * discriminant du contrat entre un paiement de programme et un paiement de
+ * séance.
+ */
+export function clientPayment(overrides: Partial<ProviderClientPaymentItem> = {}): ProviderClientPaymentItem {
+  return {
+    id: 'pay-1',
+    appointmentId: null,
+    amountCents: 6000,
+    platformFeeCents: 0,
+    stripeFeeCents: null,
+    netAmountCents: null,
+    currency: 'EUR',
+    status: 'succeeded',
+    receiptUrl: null,
+    createdAt: '2026-11-28T10:00:00.000Z',
+    source: 'manual',
+    method: 'bank_transfer',
+    receivedAt: '2026-11-28T10:00:00.000Z',
+    cancelledAt: null,
     ...overrides
   }
 }

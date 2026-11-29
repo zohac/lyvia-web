@@ -1,6 +1,6 @@
 /**
- * `phs-2-web` — contrôle de contrat des routes et des champs du paiement manuel
- * d'une séance.
+ * Contrôle de contrat des routes et des champs des paiements manuels
+ * (`phs-2-web` séance, `phs-3-web` annulation, `phs-5-web` programme).
  *
  * Pourquoi un script et pas un test unitaire : `test:unit` ne lit pas
  * `openapi.yaml` (le contrat appartient à l'autre dépôt) et n'a pas à échouer
@@ -8,13 +8,15 @@
  * `repositories/lyvia-api` est monté ; il fait partie de `pnpm run contract:check`.
  *
  * Il ne compare pas des noms de schémas (`AGENTS.md` §8) :
- *  1. il résout les quatre routes **par chemin et par verbe**, depuis ce que le
- *     web appelle réellement (builders pour le POST d'enregistrement, le GET des
- *     paiements et le POST d'annulation, source du consommateur pour
- *     `GET /provider/pricing/consultations`, déjà chargé par
- *     `useProviderCalendar`) ;
+ *  1. il résout les routes **par chemin et par verbe**, depuis ce que le web
+ *     appelle réellement (builders pour les POST d'enregistrement — séance et
+ *     programme —, le GET des paiements d'une séance et le POST d'annulation,
+ *     source du consommateur pour `GET /provider/pricing/consultations`, et
+ *     lecture des services pour `GET /provider/programs` et
+ *     `GET /provider/clients/{clientProfileId}/payments`) ;
  *  2. il dérive les champs du **type écrit et lu** par la feature
- *     (`RecordManualPaymentRequest` / `RecordManualPaymentResponse`), pas d'une
+ *     (`RecordManualPaymentRequest` / `RecordManualPaymentResponse`, et
+ *     `RecordManualProgramPaymentRequest` / `…Response`, `phs-5-web`), pas d'une
  *     liste recopiée ici, et vérifie qu'ils existent au contrat, que chaque
  *     champ requis par l'API est bien envoyé, et que les champs facultatifs sont
  *     nullables (le web envoie `null`, jamais `''`) ;
@@ -68,6 +70,8 @@ const PROVIDER_PAYMENTS_CONTRACT = 'app/features/payments/api/provider-payments.
 const PROVIDER_PAYMENTS_QUERY = 'app/features/payments/domain/provider-payments-query.ts'
 const CLIENTS_CONTRACT = 'app/features/clients/api/clients.contract.ts'
 const ADMIN_ANALYTICS_PANEL = 'app/components/organisms/AdminAnalyticsPanel.vue'
+const PROGRAMS_SERVICE = 'app/features/programs/services/provider-programs.service.ts'
+const CLIENT_PAYMENTS_SERVICE = 'app/features/clients/services/provider-client-payments.service.ts'
 
 const contractCandidates = [
   process.env.LYVIA_API_PATH,
@@ -225,6 +229,25 @@ function assertRoute(paths, routePath, method, origin) {
   assert.ok(pathItem[method], `${origin} appelle ${method.toUpperCase()} ${routePath}, absent d'openapi.yaml`)
 }
 
+/**
+ * La route que le web appelle, LUE dans le service qui l'appelle.
+ *
+ * Recopier un chemin ici (`'/provider/programs'`) ferait vert sur un renommage
+ * côté service : c'est exactement le faux vert d'epic diffusion, où le script
+ * restait vert pendant qu'un écran répondait 404. Le service porte donc son
+ * ancre, et son déplacement fait échouer ce contrôle.
+ */
+async function routeFromService(relativePath, pattern, label) {
+  const source = await readFile(path.join(root, relativePath), 'utf8')
+  const match = source.match(pattern)
+  assert.ok(
+    match?.[1],
+    `${relativePath} n'écrit plus la route de ${label} que ce contrôle vérifie : `
+    + 'la résoudre depuis le service, jamais la recopier ici'
+  )
+  return match[1]
+}
+
 const contract = await findContract()
 
 if (!contract) {
@@ -254,8 +277,22 @@ if (!contract) {
     assertRoute(paths, normalizeIdPath(cancelCall.path), cancelCall.options.method.toLowerCase(), 'manual-payment.request.ts')
     const programPaymentCall = manualRequests.buildRecordManualProgramPaymentCall()
     assertRoute(paths, normalizeIdPath(programPaymentCall.path), programPaymentCall.options.method.toLowerCase(), 'manual-payment.request.ts')
-    assertRoute(paths, '/provider/programs', 'get', 'provider-programs.service.ts')
-    assertRoute(paths, '/provider/clients/{clientProfileId}/payments', 'get', 'provider-client-payments.service.ts')
+
+    // Les deux listes que la fiche cliente charge pour proposer l'action : leurs
+    // routes sont LUES dans les services, pas recopiées ici.
+    const programsRoute = await routeFromService(
+      PROGRAMS_SERVICE,
+      /apiFetch<ProgramListResponse>\(\s*'(\/provider\/programs)'\s*,\s*\{\s*method:\s*'GET'/,
+      'listMyPrograms'
+    )
+    assertRoute(paths, programsRoute, 'get', PROGRAMS_SERVICE)
+
+    const clientPaymentsRoute = (await routeFromService(
+      CLIENT_PAYMENTS_SERVICE,
+      /const url = `(\/provider\/clients\/\$\{[A-Za-z0-9_]+\}\/payments)/,
+      'getProviderClientPayments'
+    )).replace(/\$\{([A-Za-z0-9_]+)\}/g, '{$1}')
+    assertRoute(paths, clientPaymentsRoute, 'get', CLIENT_PAYMENTS_SERVICE)
 
     // `GET /provider/pricing/consultations` n'a pas de builder dans cette
     // feature : le tarif pré-rempli vient de `useProviderCalendar`, qui appelle
@@ -315,6 +352,50 @@ if (!contract) {
       assert.ok(
         (responseSchema.required ?? []).includes(member),
         `RecordManualPaymentResponse.${member} est lu par le web mais n'est pas requis au contrat (absent → \`undefined\` en silence)`
+      )
+    }
+
+    // 3bis. Paiement manuel d'un programme (`phs-5-web`) : les mêmes contrôles
+    // de champs, contre `RecordManualProgramPaymentDto` et sa réponse. Sans
+    // eux, renommer `clientProfileId` ou `programSubscriptionId` laissait le
+    // contrôle vert et l'écran en 422 / `undefined`.
+    const programRequestSchema = schemas.RecordManualProgramPaymentDto
+    assert.ok(programRequestSchema?.properties, 'RecordManualProgramPaymentDto absent du contrat API')
+    const programRequestMembers = await typeMembers(REQUEST_CONTRACT, 'RecordManualProgramPaymentRequest')
+    for (const member of programRequestMembers) {
+      assert.ok(
+        Object.prototype.hasOwnProperty.call(programRequestSchema.properties, member),
+        `RecordManualProgramPaymentRequest.${member} est envoyé par le web, absent du DTO API`
+      )
+      const required = (programRequestSchema.required ?? []).includes(member)
+      if (!required) {
+        assert.equal(
+          programRequestSchema.properties[member].nullable,
+          true,
+          `${member} est facultatif côté API mais pas nullable : le web envoie \`null\`, jamais \`''\``
+        )
+      }
+    }
+    for (const required of programRequestSchema.required ?? []) {
+      assert.ok(
+        programRequestMembers.includes(required),
+        `RecordManualProgramPaymentDto exige \`${required}\`, que RecordManualProgramPaymentRequest n'envoie pas`
+      )
+    }
+
+    const programResponseSchema = schemas.RecordManualProgramPaymentResponseDto
+    assert.ok(programResponseSchema?.properties, 'RecordManualProgramPaymentResponseDto absent du contrat API')
+    const programResponseMembers = await typeMembers(REQUEST_CONTRACT, 'RecordManualProgramPaymentResponse')
+    for (const member of programResponseMembers) {
+      assert.ok(
+        (programResponseSchema.required ?? []).includes(member),
+        `RecordManualProgramPaymentResponse.${member} est lu par le web mais n'est pas requis au contrat (absent → \`undefined\` en silence)`
+      )
+    }
+    for (const required of programResponseSchema.required ?? []) {
+      assert.ok(
+        programResponseMembers.includes(required),
+        `RecordManualProgramPaymentResponseDto renvoie \`${required}\`, que RecordManualProgramPaymentResponse ne lit pas`
       )
     }
 

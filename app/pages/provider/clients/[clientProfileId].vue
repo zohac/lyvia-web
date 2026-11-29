@@ -54,6 +54,7 @@
         <!-- Appointments section -->
         <ClientAppointmentHistorySection
           v-if="clientProfileId"
+          ref="appointmentsSectionRef"
           :client-profile-id="clientProfileId"
           :timezone="timezoneLabel"
           :client-firstname="client?.firstname"
@@ -169,12 +170,11 @@
 
             <!-- Paiement manuel d'un programme (phs-5-web) -->
             <UButton
-              v-if="vatFranchiseActive && detail?.stage === 'active'"
+              v-if="vatFranchiseActive && detail?.stage === 'active' && providerPrograms.length > 0"
               variant="soft"
               color="primary"
               block
               class="justify-start"
-              :disabled="providerPrograms.length === 0"
               @click="openProgramPaymentModal"
             >
               <UIcon
@@ -439,6 +439,7 @@
       v-if="clientProfileId"
       :open="programPaymentModalOpen"
       :client-profile-id="clientProfileId"
+      :client-name="client ? formatClientName(client) : ''"
       :programs="providerPrograms"
       @update:open="programPaymentModalOpen = $event"
       @recorded="handleProgramPaymentRecorded"
@@ -508,6 +509,7 @@ const toast = useToast()
 const vatFranchiseActive = ref(false)
 const providerPrograms = ref<ProgramResponse[]>([])
 const programPaymentModalOpen = ref(false)
+const appointmentsSectionRef = ref<InstanceType<typeof ClientAppointmentHistorySection> | null>(null)
 const subscriptionsSectionRef = ref<InstanceType<typeof ClientSubscriptionsSection> | null>(null)
 const paymentsSectionRef = ref<InstanceType<typeof ClientPaymentHistorySection> | null>(null)
 
@@ -538,39 +540,40 @@ function openProgramPaymentModal() {
 
 async function handleProgramPaymentRecorded() {
   programPaymentModalOpen.value = false
+  // Succès lu sur la réponse 200 du modal (`recorded`), jamais sur une
+  // relecture : un échec de rafraîchissement ne doit pas démentir un
+  // enregistrement qui a eu lieu.
   toast.add({ title: 'Paiement de programme enregistré', color: 'success' })
-  // Mise à jour sans rechargement complet : abonnement + paiements.
-  try {
-    await refresh()
-  } catch {
-    // ignore
-  }
-  try {
-    await subscriptionsSectionRef.value?.reload?.()
-  } catch {
-    // ignore
-  }
-  try {
-    await paymentsSectionRef.value?.reload?.()
-  } catch {
-    // ignore
-  }
+  // Sans rechargement complet : les deux sections qui portent l'abonnement et
+  // le paiement se relisent elles-mêmes. La fiche (`detail`) n'est pas relue —
+  // elle n'affiche ni l'abonnement ni le paiement, et un `refresh()` en échec
+  // remplacerait toute la fiche par un état d'erreur juste après un succès.
+  // Les deux `reload()` gèrent leur propre erreur : elles l'affichent dans leur
+  // section, elles ne rejettent pas.
+  await subscriptionsSectionRef.value?.reload?.()
+  await paymentsSectionRef.value?.reload?.()
 }
 
 async function handlePaymentCancelled(payload: { appointmentId: string | null }) {
-  toast.add({ title: 'Paiement annulé', color: 'success' })
   if (payload.appointmentId === null) {
-    try {
-      await subscriptionsSectionRef.value?.reload?.()
-    } catch {
-      // ignore
-    }
+    // Décision PO : l'annulation d'un paiement de programme annule
+    // l'abonnement et laisse les séances déjà réservées couvertes. Le dire au
+    // moment où le modal se ferme, pas seulement dans sa description.
+    toast.add({
+      title: 'Paiement annulé',
+      description: 'L’abonnement est annulé ; les séances déjà réservées restent couvertes.',
+      color: 'success'
+    })
+    await subscriptionsSectionRef.value?.reload?.()
+    return
   }
-  try {
-    await paymentsSectionRef.value?.reload?.()
-  } catch {
-    // ignore
-  }
+  // Paiement d'une séance : l'API la repasse « impayée ». La liste des
+  // rendez-vous doit le dire, sinon la séance garde sa pastille « Payé ».
+  toast.add({ title: 'Paiement annulé', color: 'success' })
+  await appointmentsSectionRef.value?.reload?.()
+  // La ligne de paiement s'est déjà marquée « annulé » dans la section : pas de
+  // relecture de la liste, qui ramènerait la pagination à la première page et
+  // ferait disparaître le paiement que la praticienne vient d'annuler.
 }
 
 const client = computed(() => detail.value?.client ?? null)
