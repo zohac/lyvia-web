@@ -1,0 +1,142 @@
+<script setup lang="ts">
+import { watch } from 'vue'
+import type { AppointmentPaymentItem } from '../../features/manual-payments/api/manual-payment.contract'
+import { createCancelManualPayment } from '../../features/manual-payments/createCancelManualPayment'
+import { cancelManualPayment } from '../../features/manual-payments/services/manual-payment.service'
+import { formatCurrency } from '../../features/analytics/helpers/format-kpi'
+import { formatPaymentDate } from '../../features/clients/domain/clients'
+
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    payment: AppointmentPaymentItem | null
+  }>(),
+  {}
+)
+
+const emit = defineEmits<{
+  (event: 'update:open', value: boolean): void
+  (event: 'cancelled', payload: { paymentId: string, cancelledAt: string }): void
+}>()
+
+const toast = useToast()
+
+const machine = createCancelManualPayment({
+  cancel: async (paymentId, reason) => cancelManualPayment(paymentId, { reason }),
+  notify: (notice) => { toast.add(notice as never) }
+})
+
+watch(
+  () => props.payment?.id,
+  () => {
+    machine.reset()
+  }
+)
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (!isOpen) machine.reset()
+  }
+)
+
+const paymentLabel = computed(() => {
+  const payment = props.payment
+  if (!payment) return 'Paiement'
+  const methodLabel = payment.source === 'manual'
+    ? (payment.method === 'bank_transfer' ? 'Virement' : payment.method === 'cheque' ? 'Chèque' : 'Espèces')
+    : 'Stripe'
+  return `${methodLabel} · ${formatCurrency(payment.amountCents)}`
+})
+
+async function submit() {
+  if (machine.saving.value) return
+  const paymentId = props.payment?.id ?? null
+  if (!paymentId) return
+  const result = await machine.submit(paymentId)
+  if (!result.ok) return
+  emit('cancelled', { paymentId: result.response.paymentId, cancelledAt: result.response.cancelledAt })
+  emit('update:open', false)
+}
+
+function updateOpen(value: boolean) {
+  if (machine.saving.value) return
+  emit('update:open', value)
+}
+</script>
+
+<template>
+  <UModal
+    :open="open"
+    :dismissible="!machine.saving.value"
+    title="Annuler ce paiement"
+    @update:open="updateOpen"
+  >
+    <template #description>
+      <p class="text-sm text-[color:var(--color-text-muted)]">
+        Action irréversible. Le paiement reste affiché, marqué « annulé », et la séance repasse à « impayée ».
+      </p>
+    </template>
+
+    <template #body>
+      <div class="grid gap-4">
+        <UAlert
+          v-if="machine.errorMessage.value"
+          color="error"
+          variant="soft"
+          title="Action impossible"
+          :description="machine.errorMessage.value"
+          icon="i-lucide-alert-circle"
+        />
+
+        <p
+          v-if="payment"
+          class="text-sm text-[color:var(--color-text-secondary)]"
+        >
+          {{ paymentLabel }}
+          <template v-if="payment.receivedAt">
+            · reçu le {{ formatPaymentDate(payment.receivedAt) }}
+          </template>
+        </p>
+
+        <UFormField
+          label="Motif d’annulation"
+          name="reason"
+          :error="machine.fieldErrors.value?.reason"
+          :help="'Motif obligatoire (maximum 500 caractères).'"
+          :ui="{ label: 'text-xs font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]' }"
+        >
+          <UTextarea
+            v-model="machine.reason.value"
+            :rows="3"
+            :disabled="machine.saving.value"
+            :max-length="500"
+            class="w-full"
+          />
+        </UFormField>
+      </div>
+    </template>
+
+    <template #footer>
+      <div class="flex justify-end gap-3">
+        <UButton
+          color="neutral"
+          variant="ghost"
+          :disabled="machine.saving.value"
+          @click="updateOpen(false)"
+        >
+          Retour
+        </UButton>
+
+        <UButton
+          color="error"
+          :loading="machine.saving.value"
+          :disabled="machine.saving.value || machine.reason.value.trim().length === 0"
+          @click="submit"
+        >
+          Annuler le paiement
+        </UButton>
+      </div>
+    </template>
+  </UModal>
+</template>

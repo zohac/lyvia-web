@@ -45,6 +45,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const REQUEST_CONTRACT = 'app/features/manual-payments/api/manual-payment.contract.ts'
 const PRICING_SERVICE = 'app/features/pricing/services/provider-consultation-pricing.service.ts'
 const MACHINE = 'app/features/manual-payments/createManualPayment.ts'
+const CANCEL_MACHINE = 'app/features/manual-payments/createCancelManualPayment.ts'
 
 const contractCandidates = [
   process.env.LYVIA_API_PATH,
@@ -115,11 +116,16 @@ async function providerPathsIn(directory) {
  * utilise : `case 'CODE':` et `code === 'CODE'` (un ternaire n'est pas un case).
  */
 async function handledErrorCodes() {
-  const source = await readFile(path.join(root, MACHINE), 'utf8')
-  return [...new Set([
-    ...[...source.matchAll(/case '([A-Z][A-Z_]+)'/g)].map(match => match[1]),
-    ...[...source.matchAll(/code === '([A-Z][A-Z_]+)'/g)].map(match => match[1])
-  ])]
+  const sources = await Promise.all([
+    readFile(path.join(root, MACHINE), 'utf8'),
+    readFile(path.join(root, CANCEL_MACHINE), 'utf8')
+  ])
+  const codes = new Set()
+  for (const source of sources) {
+    for (const match of source.matchAll(/case '([A-Z][A-Z_]+)'/g)) codes.add(match[1])
+    for (const match of source.matchAll(/code === '([A-Z][A-Z_]+)'/g)) codes.add(match[1])
+  }
+  return [...codes]
 }
 
 /**
@@ -179,6 +185,11 @@ if (!contract) {
     assertRoute(paths, normalizeIdPath(recordCall.path), recordCall.options.method.toLowerCase(), 'manual-payment.request.ts')
     assertRoute(paths, vatRequests.buildGetVatFranchiseCall().path, 'get', 'vat-franchise.request.ts')
 
+    const listPaymentsCall = manualRequests.buildListAppointmentPaymentsCall('00000000-0000-0000-0000-000000000000')
+    assertRoute(paths, normalizeIdPath(listPaymentsCall.path), listPaymentsCall.options.method.toLowerCase(), 'manual-payment.request.ts')
+    const cancelCall = manualRequests.buildCancelManualPaymentCall('00000000-0000-0000-0000-000000000000')
+    assertRoute(paths, normalizeIdPath(cancelCall.path), cancelCall.options.method.toLowerCase(), 'manual-payment.request.ts')
+
     // `GET /provider/pricing/consultations` n'a pas de builder dans cette
     // feature : le tarif pré-rempli vient de `useProviderCalendar`, qui appelle
     // `listMyConsultationPricePlans`. On résout la route depuis ce consommateur.
@@ -190,7 +201,11 @@ if (!contract) {
     assertRoute(paths, '/provider/pricing/consultations', 'get', 'provider-consultation-pricing.service.ts')
 
     // 2. Aucun autre chemin `/provider/...` codé en dur dans la feature.
-    const declared = new Set([normalizeIdPath(recordCall.path)])
+    const declared = new Set([
+      normalizeIdPath(recordCall.path),
+      normalizeIdPath(listPaymentsCall.path),
+      normalizeIdPath(cancelCall.path)
+    ])
     for (const literal of await providerPathsIn(path.join(root, 'app/features/manual-payments'))) {
       const normalized = normalizeIdPath(literal)
       assert.ok(
@@ -255,6 +270,60 @@ if (!contract) {
         `Le web traduit le code ${code}, absent des sources de l'API (renommé ?)`
       )
     }
+
+    // 6. Lecture des paiements d'une séance : champs lus vs contrat.
+    const listResponseSchema = schemas.ListAppointmentPaymentsResponseDto
+    assert.ok(listResponseSchema?.properties, 'ListAppointmentPaymentsResponseDto absent du contrat API')
+    assert.ok((listResponseSchema.required ?? []).includes('payments'), 'payments non requis au contrat')
+    const itemSchema = schemas.AppointmentPaymentItemDto
+    assert.ok(itemSchema?.properties, 'AppointmentPaymentItemDto absent du contrat API')
+    const itemMembers = await typeMembers(REQUEST_CONTRACT, 'AppointmentPaymentItem')
+    for (const member of itemMembers) {
+      assert.ok(
+        Object.prototype.hasOwnProperty.call(itemSchema.properties, member),
+        `AppointmentPaymentItem.${member} est lu par le web, absent du DTO API`
+      )
+    }
+    for (const required of itemSchema.required ?? []) {
+      assert.ok(
+        itemMembers.includes(required),
+        `AppointmentPaymentItemDto exige le champ ${required}, qu'AppointmentPaymentItem ne lit pas`
+      )
+    }
+    // `cancelledAt` est lu par le web et doit exister au contrat (mention « Annulé »).
+    assert.ok(Object.prototype.hasOwnProperty.call(itemSchema.properties, 'cancelledAt'),
+      'cancelledAt absent du DTO API — la mention « Annulé » ne peut pas être affichée')
+
+    // 7. Annulation : requête (reason) et réponse (paymentId, cancelledAt).
+    const cancelRequestSchema = schemas.CancelManualPaymentDto
+    assert.ok(cancelRequestSchema?.properties, 'CancelManualPaymentDto absent du contrat API')
+    const cancelRequestMembers = await typeMembers(REQUEST_CONTRACT, 'CancelManualPaymentRequest')
+    for (const member of cancelRequestMembers) {
+      assert.ok(
+        Object.prototype.hasOwnProperty.call(cancelRequestSchema.properties, member),
+        `CancelManualPaymentRequest.${member} est envoyé par le web, absent du DTO API`
+      )
+    }
+    for (const required of cancelRequestSchema.required ?? []) {
+      assert.ok(
+        cancelRequestMembers.includes(required),
+        `CancelManualPaymentDto exige le champ ${required}, que CancelManualPaymentRequest n'envoie pas`
+      )
+    }
+    // `reason` est requis côté API : le web doit l'envoyer.
+    assert.ok(cancelRequestMembers.includes('reason'), 'reason absent de CancelManualPaymentRequest')
+
+    const cancelResponseSchema = schemas.CancelManualPaymentResponseDto
+    assert.ok(cancelResponseSchema?.properties, 'CancelManualPaymentResponseDto absent du contrat API')
+    const cancelResponseMembers = await typeMembers(REQUEST_CONTRACT, 'CancelManualPaymentResponse')
+    for (const member of cancelResponseMembers) {
+      assert.ok(
+        (cancelResponseSchema.required ?? []).includes(member),
+        `CancelManualPaymentResponse.${member} est lu par le web mais n'est pas requis au contrat`
+      )
+    }
+    assert.ok(Object.prototype.hasOwnProperty.call(cancelResponseSchema.properties, 'cancelledAt'),
+      'cancelledAt absent de la reponse annulation')
 
     console.log('contract:check: manual-payments — OK')
   } catch (error) {

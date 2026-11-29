@@ -27,3 +27,35 @@ export const MANUAL_PAYMENT_METHOD_LABELS: Record<ManualPaymentMethod, string> =
   cheque: 'Chèque',
   cash: 'Espèces'
 }
+
+// --- Annulation d'un paiement manuel (phs-3-web) -----------------------------
+
+export type CancelManualPaymentRequest = {
+  reason: string
+}
+
+export type CancelManualPaymentResponse = {
+  paymentId: string
+  cancelledAt: string
+}
+
+// --- Lecture des paiements d'une séance (phs-3-web) --------------------------
+
+export type AppointmentPaymentSource = 'stripe' | 'manual'
+
+/** Mode d'encaissement d'un paiement manuel ; `null` pour un paiement Stripe. */
+export type AppointmentPaymentMethod = ManualPaymentMethod | null
+
+export type AppointmentPaymentItem = {
+  id: string
+  source: AppointmentPaymentSource
+  method: AppointmentPaymentMethod
+  amountCents: number
+  receivedAt: string | null
+  cancelledAt: string | null
+  status: 'pending' | 'succeeded' | 'failed'
+}
+
+export type ListAppointmentPaymentsResponse = {
+  payments: AppointmentPaymentItem[]
+}

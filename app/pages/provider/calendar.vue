@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ProviderCalendarAppointmentDrawer from '../../components/organisms/ProviderCalendarAppointmentDrawer.vue'
 import ProviderCalendarManualPaymentModal from '../../components/organisms/ProviderCalendarManualPaymentModal.vue'
+import ProviderCalendarCancelManualPaymentModal from '../../components/organisms/ProviderCalendarCancelManualPaymentModal.vue'
 import ProviderCalendarCancelAppointmentModal from '../../components/organisms/ProviderCalendarCancelAppointmentModal.vue'
 import ProviderCalendarCreateAppointmentModal from '../../components/organisms/ProviderCalendarCreateAppointmentModal.vue'
 import ProviderCalendarEditAppointmentModal from '../../components/organisms/ProviderCalendarEditAppointmentModal.vue'
@@ -14,7 +15,9 @@ import { useProviderCalendar } from '../../features/calendar/useProviderCalendar
 import { listProviderClients } from '../../features/clients/services/provider-clients.service'
 import { getVatFranchise } from '../../features/vat-franchise/services/vat-franchise.service'
 import { applyManualPaymentPaid } from '../../features/manual-payments/domain/apply-manual-payment'
-import type { RecordManualPaymentResponse } from '../../features/manual-payments/api/manual-payment.contract'
+import { applyManualPaymentCancelled } from '../../features/manual-payments/domain/apply-manual-payment-cancelled'
+import type { RecordManualPaymentResponse, AppointmentPaymentItem } from '../../features/manual-payments/api/manual-payment.contract'
+import { listAppointmentPayments } from '../../features/manual-payments/services/manual-payment.service'
 import type { ProviderClientListItem } from '../../features/clients/api/clients.contract'
 import { deriveStageFromStatus } from '../../features/clients/domain/clients'
 import type { ProviderAppointmentListItem, ProviderCalendarAppointmentType, CreateProviderManualAppointmentRequest, UpdateProviderAppointmentRequest } from '../../features/calendar/api/calendar.contract'
@@ -45,6 +48,18 @@ async function loadVatFranchise() {
     vatFranchiseActive.value = state.active
   } catch {
     vatFranchiseActive.value = false
+  }
+}
+
+async function loadAppointmentPayments(appointmentId: string) {
+  appointmentPaymentsLoading.value = true
+  try {
+    const response = await listAppointmentPayments(appointmentId)
+    appointmentPayments.value = response.payments
+  } catch {
+    appointmentPayments.value = []
+  } finally {
+    appointmentPaymentsLoading.value = false
   }
 }
 
@@ -161,6 +176,7 @@ function onSelectAppointment(appointment: ProviderAppointmentListItem) {
   selectedAppointmentId.value = appointment.id
   noticeMessage.value = null
   lastInteractionDayKey.value = getYmdInTimeZone(new Date(appointment.startAt), calendar.timeZone.value)
+  void loadAppointmentPayments(appointment.id)
 }
 
 const isCreateModalOpen = ref(false)
@@ -364,6 +380,11 @@ const cancelAppointmentId = ref<string | null>(null)
 const isManualPaymentModalOpen = ref(false)
 const manualPaymentAppointmentId = ref<string | null>(null)
 
+const appointmentPayments = ref<AppointmentPaymentItem[]>([])
+const appointmentPaymentsLoading = ref(false)
+const isCancelManualPaymentModalOpen = ref(false)
+const cancelManualPaymentPaymentId = ref<string | null>(null)
+
 const cancelAppointment = computed(() => {
   const id = cancelAppointmentId.value
   if (!id) return null
@@ -374,6 +395,12 @@ const manualPaymentAppointment = computed(() => {
   const id = manualPaymentAppointmentId.value
   if (!id) return null
   return calendar.sortedAppointments.value.find(appointment => appointment.id === id) ?? null
+})
+
+const cancelManualPaymentPayment = computed(() => {
+  const id = cancelManualPaymentPaymentId.value
+  if (!id) return null
+  return appointmentPayments.value.find(payment => payment.id === id) ?? null
 })
 
 const cancelFieldErrors = computed(() => calendar.actionFieldErrors.value)
@@ -406,9 +433,43 @@ function onRequestRecordManualPayment(payload: { appointmentId: string }) {
   isManualPaymentModalOpen.value = true
 }
 
+function onRequestCancelManualPayment(payload: { paymentId: string }) {
+  noticeMessage.value = null
+  cancelManualPaymentPaymentId.value = payload.paymentId
+  isCancelManualPaymentModalOpen.value = true
+}
+
+async function onCancelManualPaymentSubmitted(payload: { paymentId: string, cancelledAt: string }) {
+  // Le succès vient de la réponse 200 : la séance repasse à `unpaid` LOCALEMENT,
+  // sans relecture complète (AGENTS §11.6). La ligne de paiement reste visible
+  // et marquée annulée dans le tiroir (son `cancelledAt` vient de la réponse).
+  try {
+    const selectedId = selectedAppointmentId.value
+    if (selectedId) {
+      applyManualPaymentCancelled(calendar.data.value?.appointments ?? calendar.sortedAppointments.value, selectedId)
+    }
+    const payment = appointmentPayments.value.find(item => item.id === payload.paymentId)
+    if (payment) payment.cancelledAt = payload.cancelledAt
+  } catch {
+    // La remontée ne doit pas faire échouer le succès déjà acquis.
+  }
+  toast.add({
+    title: 'Paiement annulé',
+    description: 'La séance est de nouveau impayée.',
+    color: 'primary'
+  })
+  isCancelManualPaymentModalOpen.value = false
+  cancelManualPaymentPaymentId.value = null
+}
+
 function setManualPaymentModalOpen(next: boolean) {
   isManualPaymentModalOpen.value = next
   if (!next) manualPaymentAppointmentId.value = null
+}
+
+function setCancelManualPaymentModalOpen(next: boolean) {
+  isCancelManualPaymentModalOpen.value = next
+  if (!next) cancelManualPaymentPaymentId.value = null
 }
 
 async function onManualPaymentRecorded(payload: { appointmentId: string, response: RecordManualPaymentResponse }) {
@@ -798,11 +859,14 @@ async function onMarkCompletedAppointment(payload: { appointmentId: string }) {
       :action-error="calendar.actionErrorMessage.value"
       :action-field-errors="calendar.actionFieldErrors.value"
       :vat-franchise-active="vatFranchiseActive"
+      :payments="appointmentPayments"
+      :payments-loading="appointmentPaymentsLoading"
       @update:open="(open) => { if (!open) closeDrawer() }"
       @edit="onEditAppointment"
       @request-cancel="onRequestCancelAppointment"
       @mark-completed="onMarkCompletedAppointment"
       @record-manual-payment="onRequestRecordManualPayment"
+      @cancel-manual-payment="onRequestCancelManualPayment"
     />
 
     <ProviderCalendarCreateAppointmentModal
@@ -852,6 +916,13 @@ async function onMarkCompletedAppointment(payload: { appointmentId: string }) {
       :consultation-price-plans-by-id="calendar.consultationPricePlansById.value"
       @update:open="setManualPaymentModalOpen"
       @recorded="onManualPaymentRecorded"
+    />
+
+    <ProviderCalendarCancelManualPaymentModal
+      :open="isCancelManualPaymentModalOpen"
+      :payment="cancelManualPaymentPayment"
+      @update:open="setCancelManualPaymentModalOpen"
+      @cancelled="onCancelManualPaymentSubmitted"
     />
   </div>
 </template>

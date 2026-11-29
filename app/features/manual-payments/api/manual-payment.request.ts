@@ -7,6 +7,24 @@ export function buildRecordManualPaymentCall(appointmentId: string): RecordManua
   return { path: `/provider/appointments/${appointmentId}/manual-payment`, options: { method: 'POST', withAuth: true } }
 }
 
+export interface ListAppointmentPaymentsCall {
+  path: string
+  options: { method: 'GET', withAuth: true }
+}
+
+export function buildListAppointmentPaymentsCall(appointmentId: string): ListAppointmentPaymentsCall {
+  return { path: `/provider/appointments/${appointmentId}/payments`, options: { method: 'GET', withAuth: true } }
+}
+
+export interface CancelManualPaymentCall {
+  path: string
+  options: { method: 'POST', withAuth: true }
+}
+
+export function buildCancelManualPaymentCall(paymentId: string): CancelManualPaymentCall {
+  return { path: `/provider/payments/${paymentId}/cancel`, options: { method: 'POST', withAuth: true } }
+}
+
 // Aucun builder pour `GET /provider/pricing/consultations` : les tarifs de
 // consultation sont déjà chargés par `useProviderCalendar`
 // (`listMyConsultationPricePlans`, `app/features/pricing/services/`), et une

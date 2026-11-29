@@ -4,6 +4,8 @@ import { getAppointmentTypeConfig, getAppointmentDisplayStatus, STATUS_CONFIG } 
 import type { ConsultationPricePlanById } from '../../features/calendar/presentation/appointment-pricing'
 import { formatConsultationDrawerSummary, formatCurrency, getConsultationPricePlan } from '../../features/calendar/presentation/appointment-pricing'
 import { useStripeLinks } from '../../features/stripe/useStripeLinks'
+import type { AppointmentPaymentItem } from '../../features/manual-payments/api/manual-payment.contract'
+import { formatPaymentDate } from '../../features/clients/domain/clients'
 
 const TYPE_ICON: Record<ProviderAppointmentListItem['type'], string> = {
   discovery: 'lucide:phone',
@@ -26,19 +28,24 @@ const props = withDefaults(
     actionError?: string | null
     actionFieldErrors?: Record<string, string>
     vatFranchiseActive?: boolean
+    payments?: AppointmentPaymentItem[]
+    paymentsLoading?: boolean
   }>(),
   {
     consultationPricePlansById: () => ({}),
     actionPending: false,
     actionError: null,
     actionFieldErrors: () => ({}),
-    vatFranchiseActive: false
+    vatFranchiseActive: false,
+    payments: () => [],
+    paymentsLoading: false
   }
 )
 
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
   (e: 'edit' | 'request-cancel' | 'mark-completed' | 'record-manual-payment', payload: { appointmentId: string }): void
+  (e: 'cancel-manual-payment', payload: { paymentId: string }): void
 }>()
 
 const clientName = computed(() => {
@@ -195,6 +202,20 @@ function requestRecordManualPayment() {
   if (!appointment) return
   if (!canRecordManualPayment.value) return
   emit('record-manual-payment', { appointmentId: appointment.id })
+}
+
+function paymentMethodLabel(payment: AppointmentPaymentItem): string {
+  if (payment.source === 'stripe') return 'Stripe'
+  switch (payment.method) {
+    case 'bank_transfer': return 'Virement'
+    case 'cheque': return 'Chèque'
+    case 'cash': return 'Espèces'
+    default: return 'Hors Stripe'
+  }
+}
+
+function requestCancelManualPayment(paymentId: string) {
+  emit('cancel-manual-payment', { paymentId })
 }
 
 const consultationPricingSummary = computed(() => {
@@ -460,6 +481,71 @@ async function copyMeetingLink() {
               Aucune note pour le moment.
             </p>
           </div>
+        </section>
+
+        <!-- Paiements : liste (annulés inclus), avec annulation d'un paiement manuel non annulé. -->
+        <section
+          class="rounded-2xl border border-[color:var(--color-brand-subtle)] bg-[color:var(--color-surface-card)] p-5"
+        >
+          <div class="flex items-center justify-between gap-3">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]">
+              Paiements
+            </h3>
+          </div>
+
+          <p
+            v-if="paymentsLoading"
+            class="mt-3 text-sm text-[color:var(--color-text-muted)]"
+          >
+            Chargement des paiements…
+          </p>
+
+          <p
+            v-else-if="!payments || payments.length === 0"
+            class="mt-3 text-sm text-[color:var(--color-text-muted)]"
+          >
+            Aucun paiement enregistré.
+          </p>
+
+          <ul
+            v-else
+            class="mt-3 space-y-3"
+          >
+            <li
+              v-for="payment in payments"
+              :key="payment.id"
+              class="flex items-start justify-between gap-3 rounded-xl border border-[color:var(--color-brand-subtle)] bg-[color:var(--color-surface-page)] p-3"
+            >
+              <div class="min-w-0 flex-1">
+                <p class="text-sm font-semibold text-[color:var(--color-text-primary)]">
+                  {{ paymentMethodLabel(payment) }} · {{ formatCurrency(payment.amountCents) }}
+                </p>
+                <p
+                  v-if="payment.receivedAt"
+                  class="text-xs text-[color:var(--color-text-muted)]"
+                >
+                  Reçu le {{ formatPaymentDate(payment.receivedAt, timeZone) }}
+                </p>
+                <p
+                  v-if="payment.cancelledAt"
+                  class="text-xs font-semibold text-[color:var(--color-error,#dc2626)]"
+                >
+                  Annulé le {{ formatPaymentDate(payment.cancelledAt, timeZone) }}
+                </p>
+              </div>
+              <UButton
+                v-if="payment.source === 'manual' && !payment.cancelledAt"
+                color="error"
+                variant="soft"
+                size="xs"
+                icon="lucide:ban"
+                :disabled="actionPending"
+                @click="requestCancelManualPayment(payment.id)"
+              >
+                Annuler le paiement
+              </UButton>
+            </li>
+          </ul>
         </section>
 
         <!--
