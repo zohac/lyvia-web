@@ -1,7 +1,10 @@
 import { ref } from 'vue'
 import { ApiFetchError } from '../../services/api/api-error'
 
-import type { CancelManualPaymentResponse } from './api/manual-payment.contract'
+import {
+  CANCEL_PAYMENT_REASON_MAX_LENGTH,
+  type CancelManualPaymentResponse
+} from './api/manual-payment.contract'
 
 export interface CreateCancelManualPaymentDependencies {
   cancel: (paymentId: string, reason: string) => Promise<CancelManualPaymentResponse>
@@ -19,7 +22,7 @@ export interface CreateCancelManualPaymentDependencies {
  * et renvoie la réponse ; elle ne relit rien.
  */
 export function createCancelManualPayment(deps: CreateCancelManualPaymentDependencies) {
-  const maxLength = deps.maxLength ?? 500
+  const maxLength = deps.maxLength ?? CANCEL_PAYMENT_REASON_MAX_LENGTH
   const saving = ref(false)
   const errorMessage = ref<string | null>(null)
   const fieldErrors = ref<Record<string, string>>({})

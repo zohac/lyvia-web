@@ -16,7 +16,8 @@ import { listProviderClients } from '../../features/clients/services/provider-cl
 import { getVatFranchise } from '../../features/vat-franchise/services/vat-franchise.service'
 import { applyManualPaymentPaid } from '../../features/manual-payments/domain/apply-manual-payment'
 import { applyManualPaymentCancelled } from '../../features/manual-payments/domain/apply-manual-payment-cancelled'
-import type { RecordManualPaymentResponse, AppointmentPaymentItem } from '../../features/manual-payments/api/manual-payment.contract'
+import { createAppointmentPaymentsList } from '../../features/manual-payments/createAppointmentPaymentsList'
+import type { RecordManualPaymentResponse } from '../../features/manual-payments/api/manual-payment.contract'
 import { listAppointmentPayments } from '../../features/manual-payments/services/manual-payment.service'
 import type { ProviderClientListItem } from '../../features/clients/api/clients.contract'
 import { deriveStageFromStatus } from '../../features/clients/domain/clients'
@@ -51,17 +52,13 @@ async function loadVatFranchise() {
   }
 }
 
-async function loadAppointmentPayments(appointmentId: string) {
-  appointmentPaymentsLoading.value = true
-  try {
-    const response = await listAppointmentPayments(appointmentId)
-    appointmentPayments.value = response.payments
-  } catch {
-    appointmentPayments.value = []
-  } finally {
-    appointmentPaymentsLoading.value = false
-  }
-}
+/**
+ * Les paiements de la séance ouverte : propriété de la réponse et échec
+ * distinct d'une absence vivent dans la fabrique testée
+ * (`createAppointmentPaymentsList`). Aucun test ne monte cette page.
+ */
+const appointmentPaymentsList = createAppointmentPaymentsList({ list: listAppointmentPayments })
+const appointmentPayments = appointmentPaymentsList.payments
 
 async function loadAllClients() {
   try {
@@ -176,7 +173,7 @@ function onSelectAppointment(appointment: ProviderAppointmentListItem) {
   selectedAppointmentId.value = appointment.id
   noticeMessage.value = null
   lastInteractionDayKey.value = getYmdInTimeZone(new Date(appointment.startAt), calendar.timeZone.value)
-  void loadAppointmentPayments(appointment.id)
+  void appointmentPaymentsList.load(appointment.id)
 }
 
 const isCreateModalOpen = ref(false)
@@ -380,8 +377,8 @@ const cancelAppointmentId = ref<string | null>(null)
 const isManualPaymentModalOpen = ref(false)
 const manualPaymentAppointmentId = ref<string | null>(null)
 
-const appointmentPayments = ref<AppointmentPaymentItem[]>([])
-const appointmentPaymentsLoading = ref(false)
+const appointmentPaymentsLoading = appointmentPaymentsList.loading
+const appointmentPaymentsError = appointmentPaymentsList.errorMessage
 const isCancelManualPaymentModalOpen = ref(false)
 const cancelManualPaymentPaymentId = ref<string | null>(null)
 
@@ -440,16 +437,18 @@ function onRequestCancelManualPayment(payload: { paymentId: string }) {
 }
 
 async function onCancelManualPaymentSubmitted(payload: { paymentId: string, cancelledAt: string }) {
-  // Le succès vient de la réponse 200 : la séance repasse à `unpaid` LOCALEMENT,
-  // sans relecture complète (AGENTS §11.6). La ligne de paiement reste visible
-  // et marquée annulée dans le tiroir (son `cancelledAt` vient de la réponse).
+  // Le succès vient de la réponse 200 : la séance repasse à `unpaid` et la ligne
+  // reste visible marquée annulée, LOCALEMENT et sans relecture complète
+  // (AGENTS §11.6). Les deux écritures vivent dans une fonction pure testée :
+  // aucune ne doit pouvoir disparaître sans qu'un test rougisse.
   try {
-    const selectedId = selectedAppointmentId.value
-    if (selectedId) {
-      applyManualPaymentCancelled(calendar.data.value?.appointments ?? calendar.sortedAppointments.value, selectedId)
-    }
-    const payment = appointmentPayments.value.find(item => item.id === payload.paymentId)
-    if (payment) payment.cancelledAt = payload.cancelledAt
+    applyManualPaymentCancelled({
+      appointments: calendar.data.value?.appointments ?? calendar.sortedAppointments.value,
+      appointmentId: selectedAppointmentId.value ?? '',
+      payments: appointmentPayments.value,
+      paymentId: payload.paymentId,
+      cancelledAt: payload.cancelledAt
+    })
   } catch {
     // La remontée ne doit pas faire échouer le succès déjà acquis.
   }
@@ -861,6 +860,7 @@ async function onMarkCompletedAppointment(payload: { appointmentId: string }) {
       :vat-franchise-active="vatFranchiseActive"
       :payments="appointmentPayments"
       :payments-loading="appointmentPaymentsLoading"
+      :payments-error="appointmentPaymentsError"
       @update:open="(open) => { if (!open) closeDrawer() }"
       @edit="onEditAppointment"
       @request-cancel="onRequestCancelAppointment"
@@ -921,6 +921,7 @@ async function onMarkCompletedAppointment(payload: { appointmentId: string }) {
     <ProviderCalendarCancelManualPaymentModal
       :open="isCancelManualPaymentModalOpen"
       :payment="cancelManualPaymentPayment"
+      :time-zone="calendar.timeZone.value"
       @update:open="setCancelManualPaymentModalOpen"
       @cancelled="onCancelManualPaymentSubmitted"
     />

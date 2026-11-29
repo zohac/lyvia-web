@@ -1,7 +1,6 @@
 import { apiFetch } from '../../../services/api/apiFetch'
 
 import type {
-  AppointmentPaymentItem,
   CancelManualPaymentRequest,
   CancelManualPaymentResponse,
   ListAppointmentPaymentsResponse,
@@ -47,6 +46,3 @@ export async function cancelManualPayment(
     body
   })
 }
-
-// Re-export pour le typage des composants.
-export type { AppointmentPaymentItem }

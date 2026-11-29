@@ -16,6 +16,8 @@ interface LoadedCall {
 
 interface ManualPaymentServiceModule {
   recordManualPayment: (appointmentId: string, body: unknown) => Promise<unknown>
+  listAppointmentPayments: (appointmentId: string) => Promise<unknown>
+  cancelManualPayment: (paymentId: string, body: unknown) => Promise<unknown>
 }
 
 function transpile(file: string): string {
@@ -31,24 +33,36 @@ function evaluate<T>(file: string, requireShim: (specifier: string) => unknown):
   return moduleRecord.exports as T
 }
 
-describe('manual-payments — service (chemin + verbe)', () => {
-  test('recordManualPayment poste sur /provider/appointments/{id}/manual-payment', async () => {
-    const calls: Array<{ path: string, method: string, withAuth: boolean | undefined, body: unknown }> = []
-    const requests = evaluate<Record<string, () => LoadedCall>>(REQUEST_TS, () => {
-      throw new Error('unexpected import')
-    })
-    const module = evaluate<ManualPaymentServiceModule>(SERVICE_TS, (specifier) => {
-      if (specifier === API_FETCH_SPECIFIER) {
-        return {
-          apiFetch: async (requestPath: string, options: { method: string, withAuth?: boolean, body?: unknown }) => {
-            calls.push({ path: requestPath, method: options.method, withAuth: options.withAuth, body: options.body })
-            return { paymentId: 'p', appointmentId: 'a', amountCents: 100, receivedAt: 'x' }
-          }
+/**
+ * Le service est EXÉCUTÉ : les builders seuls ne prouvent pas que le corps
+ * envoyé à `apiFetch` est celui du contrat. Une revue a montré qu'un
+ * `body: { text: body.reason }` (accepté par `NitroFetchOptions`) laissait
+ * typecheck, lint, tests et `contract:check` au vert — l'annulation arrivait
+ * sans motif et l'API répondait `CANCELLATION_REASON_REQUIRED` sur un champ
+ * rempli.
+ */
+function loadService(calls: Array<{ path: string, method: string, withAuth: boolean | undefined, body: unknown }>) {
+  const requests = evaluate<Record<string, () => LoadedCall>>(REQUEST_TS, () => {
+    throw new Error('unexpected import')
+  })
+  return evaluate<ManualPaymentServiceModule>(SERVICE_TS, (specifier) => {
+    if (specifier === API_FETCH_SPECIFIER) {
+      return {
+        apiFetch: async (requestPath: string, options: { method: string, withAuth?: boolean, body?: unknown }) => {
+          calls.push({ path: requestPath, method: options.method, withAuth: options.withAuth, body: options.body })
+          return { paymentId: 'p', appointmentId: 'a', amountCents: 100, receivedAt: 'x', cancelledAt: 'y', payments: [] }
         }
       }
-      if (specifier === '../api/manual-payment.request') return requests
-      throw new Error(`import inattendu : ${specifier}`)
-    })
+    }
+    if (specifier === '../api/manual-payment.request') return requests
+    throw new Error(`import inattendu : ${specifier}`)
+  })
+}
+
+describe('manual-payments — service (chemin + verbe)', () => {
+  test('recordManualPayment poste sur /provider/appointments/{id}/manual-payment', async () => {
+    const calls: Parameters<typeof loadService>[0] = []
+    const module = loadService(calls)
 
     await module.recordManualPayment('appt-42', { method: 'cash', receivedAt: '2026-11-28T12:00:00.000Z', amountCents: 100 })
 
@@ -57,6 +71,34 @@ describe('manual-payments — service (chemin + verbe)', () => {
       method: 'POST',
       withAuth: true,
       body: { method: 'cash', receivedAt: '2026-11-28T12:00:00.000Z', amountCents: 100 }
+    }])
+  })
+
+  test('listAppointmentPayments lit /provider/appointments/{id}/payments en GET, sans corps', async () => {
+    const calls: Parameters<typeof loadService>[0] = []
+    const module = loadService(calls)
+
+    await module.listAppointmentPayments('appt-42')
+
+    assert.deepEqual(calls, [{
+      path: '/provider/appointments/appt-42/payments',
+      method: 'GET',
+      withAuth: true,
+      body: undefined
+    }])
+  })
+
+  test('cancelManualPayment poste le motif sur /provider/payments/{id}/cancel', async () => {
+    const calls: Parameters<typeof loadService>[0] = []
+    const module = loadService(calls)
+
+    await module.cancelManualPayment('pay-9', { reason: 'erreur de saisie' })
+
+    assert.deepEqual(calls, [{
+      path: '/provider/payments/pay-9/cancel',
+      method: 'POST',
+      withAuth: true,
+      body: { reason: 'erreur de saisie' }
     }])
   })
 })

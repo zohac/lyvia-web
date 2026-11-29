@@ -4,8 +4,11 @@ import { getAppointmentTypeConfig, getAppointmentDisplayStatus, STATUS_CONFIG } 
 import type { ConsultationPricePlanById } from '../../features/calendar/presentation/appointment-pricing'
 import { formatConsultationDrawerSummary, formatCurrency, getConsultationPricePlan } from '../../features/calendar/presentation/appointment-pricing'
 import { useStripeLinks } from '../../features/stripe/useStripeLinks'
-import type { AppointmentPaymentItem } from '../../features/manual-payments/api/manual-payment.contract'
-import { formatPaymentDate } from '../../features/clients/domain/clients'
+import {
+  paymentMethodLabel,
+  type AppointmentPaymentItem
+} from '../../features/manual-payments/api/manual-payment.contract'
+import { formatPaymentDate, getPaymentStatusMeta } from '../../features/clients/domain/clients'
 
 const TYPE_ICON: Record<ProviderAppointmentListItem['type'], string> = {
   discovery: 'lucide:phone',
@@ -30,6 +33,7 @@ const props = withDefaults(
     vatFranchiseActive?: boolean
     payments?: AppointmentPaymentItem[]
     paymentsLoading?: boolean
+    paymentsError?: string | null
   }>(),
   {
     consultationPricePlansById: () => ({}),
@@ -38,7 +42,8 @@ const props = withDefaults(
     actionFieldErrors: () => ({}),
     vatFranchiseActive: false,
     payments: () => [],
-    paymentsLoading: false
+    paymentsLoading: false,
+    paymentsError: null
   }
 )
 
@@ -204,18 +209,23 @@ function requestRecordManualPayment() {
   emit('record-manual-payment', { appointmentId: appointment.id })
 }
 
-function paymentMethodLabel(payment: AppointmentPaymentItem): string {
-  if (payment.source === 'stripe') return 'Stripe'
-  switch (payment.method) {
-    case 'bank_transfer': return 'Virement'
-    case 'cheque': return 'Chèque'
-    case 'cash': return 'Espèces'
-    default: return 'Hors Stripe'
-  }
-}
-
 function requestCancelManualPayment(paymentId: string) {
   emit('cancel-manual-payment', { paymentId })
+}
+
+/**
+ * `status` est transporté par le contrat et lu nulle part avant ce correctif :
+ * une tentative Stripe `failed` (ou `pending`) s'affichait « Stripe · 60,00 € »
+ * et se lisait comme un encaissement. Seuls les statuts non aboutis sont
+ * annotés (« En attente », « Échoué »), avec les libellés partagés de
+ * `getPaymentStatusMeta` (`PaymentLine.vue`).
+ */
+function pendingStatusLabel(payment: AppointmentPaymentItem): string | null {
+  return payment.status === 'succeeded' ? null : getPaymentStatusMeta(payment.status).label
+}
+
+function pendingStatusColor(payment: AppointmentPaymentItem): 'warning' | 'error' {
+  return getPaymentStatusMeta(payment.status).color === 'error' ? 'error' : 'warning'
 }
 
 const consultationPricingSummary = computed(() => {
@@ -500,6 +510,18 @@ async function copyMeetingLink() {
             Chargement des paiements…
           </p>
 
+          <!--
+            Un échec de lecture n'est pas une absence : dire « Aucun paiement
+            enregistré » sur un 401/5xx ferait croire que le paiement n'a jamais
+            été noté (et inviterait à le saisir deux fois).
+          -->
+          <p
+            v-else-if="paymentsError"
+            class="mt-3 text-sm font-medium text-[color:var(--color-error)]"
+          >
+            {{ paymentsError }}
+          </p>
+
           <p
             v-else-if="!payments || payments.length === 0"
             class="mt-3 text-sm text-[color:var(--color-text-muted)]"
@@ -520,6 +542,15 @@ async function copyMeetingLink() {
                 <p class="text-sm font-semibold text-[color:var(--color-text-primary)]">
                   {{ paymentMethodLabel(payment) }} · {{ formatCurrency(payment.amountCents) }}
                 </p>
+                <UBadge
+                  v-if="pendingStatusLabel(payment)"
+                  :color="pendingStatusColor(payment)"
+                  variant="soft"
+                  size="xs"
+                  class="mt-1"
+                >
+                  {{ pendingStatusLabel(payment) }}
+                </UBadge>
                 <p
                   v-if="payment.receivedAt"
                   class="text-xs text-[color:var(--color-text-muted)]"

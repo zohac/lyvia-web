@@ -1,6 +1,7 @@
 import type {
   ProviderAppointmentListItem
 } from '../../app/features/calendar/api/calendar.contract'
+import type { AppointmentPaymentItem } from '../../app/features/manual-payments/api/manual-payment.contract'
 import type { ConsultationPricePlan } from '../../app/features/consultation/api/consultation.contract'
 
 /** Séance de consultation impayée, planifiée — le cas nominal du paiement manuel. */
@@ -24,6 +25,19 @@ export function consultationAppointment(
     clientPhone: '+33600000000',
     clientStage: 'active',
     meetingLink: null,
+    ...overrides
+  }
+}
+
+export function appointmentPayment(overrides: Partial<AppointmentPaymentItem> = {}): AppointmentPaymentItem {
+  return {
+    id: 'pay-1',
+    source: 'manual',
+    method: 'bank_transfer',
+    amountCents: 6000,
+    receivedAt: '2026-11-28T10:00:00.000Z',
+    cancelledAt: null,
+    status: 'succeeded',
     ...overrides
   }
 }

@@ -8,10 +8,11 @@
  * `repositories/lyvia-api` est monté ; il fait partie de `pnpm run contract:check`.
  *
  * Il ne compare pas des noms de schémas (`AGENTS.md` §8) :
- *  1. il résout les trois routes **par chemin et par verbe**, depuis ce que le
- *     web appelle réellement (builders pour le POST et le GET franchise, source
- *     du consommateur pour `GET /provider/pricing/consultations`, déjà chargé
- *     par `useProviderCalendar`) ;
+ *  1. il résout les quatre routes **par chemin et par verbe**, depuis ce que le
+ *     web appelle réellement (builders pour le POST d'enregistrement, le GET des
+ *     paiements et le POST d'annulation, source du consommateur pour
+ *     `GET /provider/pricing/consultations`, déjà chargé par
+ *     `useProviderCalendar`) ;
  *  2. il dérive les champs du **type écrit et lu** par la feature
  *     (`RecordManualPaymentRequest` / `RecordManualPaymentResponse`), pas d'une
  *     liste recopiée ici, et vérifie qu'ils existent au contrat, que chaque
@@ -19,9 +20,16 @@
  *     nullables (le web envoie `null`, jamais `''`) ;
  *  3. il vérifie que les libellés de mode couvrent exactement l'énumération du
  *     DTO ;
- *  4. il vérifie que chaque code d'erreur nommé que la machine traduit existe
- *     encore dans les sources de l'API — **hors specs**, qui citent des codes
- *     qui peuvent avoir disparu du code.
+ *  4. il vérifie que chaque code d'erreur nommé que les machines traduisent
+ *     existe encore dans les sources de l'API — **hors specs**, qui citent des
+ *     codes qui peuvent avoir disparu du code ;
+ *  5. il croise la lecture des paiements d'une séance (`payments`,
+ *     `cancelledAt`, et les littéraux de `source`/`status` sur lesquels le web
+ *     branche) avec `ListAppointmentPaymentsResponseDto` /
+ *     `AppointmentPaymentItemDto` ;
+ *  6. il croise la requête et la réponse d'annulation avec
+ *     `CancelManualPaymentDto` / `CancelManualPaymentResponseDto`, **borne du
+ *     motif comprise**.
  *
  * Le boilerplate (`findContract`, `importTsModule`, `typeMembers`…) est recopié
  * ici plutôt qu'extrait : la revue de `phs-1-web` a rejeté l'extraction d'un
@@ -92,6 +100,45 @@ async function typeMembers(relativePath, typeName) {
   return members
 }
 
+/** Valeurs d'une union de littéraux chaînes (`type X = 'a' | 'b'`). */
+function stringLiteralsOf(node) {
+  const members = ts.isUnionTypeNode(node) ? node.types : [node]
+  return members
+    .filter(member => ts.isLiteralTypeNode(member) && ts.isStringLiteral(member.literal))
+    .map(member => member.literal.text)
+}
+
+/** Valeurs d'un `type X = 'a' | 'b'` déclaré dans un fichier TypeScript. */
+async function typeLiterals(relativePath, typeName) {
+  const source = await readFile(path.join(root, relativePath), 'utf8')
+  const file = ts.createSourceFile(relativePath, source, ts.ScriptTarget.ES2021, true)
+  let literals = []
+  file.forEachChild((node) => {
+    if (!ts.isTypeAliasDeclaration(node) || node.name.text !== typeName) return
+    literals = stringLiteralsOf(node.type)
+  })
+  assert.ok(literals.length > 0, `${typeName} introuvable dans ${relativePath}`)
+  return literals
+}
+
+/** Valeurs de l'union écrite en ligne sur une propriété d'un `type X = { ... }`. */
+async function propertyLiterals(relativePath, typeName, propertyName) {
+  const source = await readFile(path.join(root, relativePath), 'utf8')
+  const file = ts.createSourceFile(relativePath, source, ts.ScriptTarget.ES2021, true)
+  let literals = []
+  file.forEachChild((node) => {
+    if (!ts.isTypeAliasDeclaration(node) || node.name.text !== typeName) return
+    if (!ts.isTypeLiteralNode(node.type)) return
+    for (const member of node.type.members) {
+      if (!ts.isPropertySignature(member) || !member.name || !ts.isIdentifier(member.name)) continue
+      if (member.name.text !== propertyName) continue
+      literals = stringLiteralsOf(member.type)
+    }
+  })
+  assert.ok(literals.length > 0, `${typeName}.${propertyName} introuvable dans ${relativePath}`)
+  return literals
+}
+
 /** Tous les littéraux `/provider/...` écrits dans une arborescence. */
 async function providerPathsIn(directory) {
   const found = new Set()
@@ -112,8 +159,10 @@ async function providerPathsIn(directory) {
 }
 
 /**
- * Codes d'erreur nommés que la machine traduit, dans les deux formes qu'elle
- * utilise : `case 'CODE':` et `code === 'CODE'` (un ternaire n'est pas un case).
+ * Codes d'erreur nommés que les machines traduisent, dans les deux formes
+ * qu'elles utilisent : `case 'CODE':` et `code === 'CODE'` (un ternaire n'est
+ * pas un case). Les deux machines (enregistrement, annulation) sont lues : un
+ * code ajouté à l'une doit exister côté API comme pour l'autre.
  */
 async function handledErrorCodes() {
   const sources = await Promise.all([
@@ -294,6 +343,41 @@ if (!contract) {
     assert.ok(Object.prototype.hasOwnProperty.call(itemSchema.properties, 'cancelledAt'),
       'cancelledAt absent du DTO API — la mention « Annulé » ne peut pas être affichée')
 
+    // Les VALEURS sur lesquelles le web branche : renommer `manual` côté API
+    // retirerait le bouton « Annuler le paiement » partout, sans qu'aucun champ
+    // ne change.
+    const sourceLiterals = await typeLiterals(REQUEST_CONTRACT, 'AppointmentPaymentSource')
+    const apiSourceEnum = itemSchema.properties.source?.enum ?? []
+    for (const value of sourceLiterals) {
+      assert.ok(
+        apiSourceEnum.includes(value),
+        `AppointmentPaymentSource « ${value} » (branchement du bouton d'annulation) absent de l'énumération \`source\` du DTO`
+      )
+    }
+    for (const value of apiSourceEnum) {
+      assert.ok(
+        sourceLiterals.includes(value),
+        `source « ${value} » du DTO n'est couverte par AppointmentPaymentSource`
+      )
+    }
+
+    // `status` décide de la mention « En attente » / « Échoué » : l'union du web
+    // doit être exactement celle du DTO.
+    const statusLiterals = await propertyLiterals(REQUEST_CONTRACT, 'AppointmentPaymentItem', 'status')
+    const apiStatusEnum = itemSchema.properties.status?.enum ?? []
+    for (const value of statusLiterals) {
+      assert.ok(
+        apiStatusEnum.includes(value),
+        `AppointmentPaymentItem.status « ${value} » absent de l'énumération du DTO`
+      )
+    }
+    for (const value of apiStatusEnum) {
+      assert.ok(
+        statusLiterals.includes(value),
+        `status « ${value} » du DTO n'est couverte par AppointmentPaymentItem.status`
+      )
+    }
+
     // 7. Annulation : requête (reason) et réponse (paymentId, cancelledAt).
     const cancelRequestSchema = schemas.CancelManualPaymentDto
     assert.ok(cancelRequestSchema?.properties, 'CancelManualPaymentDto absent du contrat API')
@@ -310,8 +394,15 @@ if (!contract) {
         `CancelManualPaymentDto exige le champ ${required}, que CancelManualPaymentRequest n'envoie pas`
       )
     }
-    // `reason` est requis côté API : le web doit l'envoyer.
+    // `reason` est requis côté API : le web doit l'envoyer, borné à la même
+    // longueur que sa constante (une borne divergente refuserait en 422
+    // `VALIDATION_ERROR` une saisie que le formulaire laisse passer).
     assert.ok(cancelRequestMembers.includes('reason'), 'reason absent de CancelManualPaymentRequest')
+    assert.equal(
+      cancelRequestSchema.properties.reason?.maxLength,
+      contractModule.CANCEL_PAYMENT_REASON_MAX_LENGTH,
+      'la borne du motif côté web (CANCEL_PAYMENT_REASON_MAX_LENGTH) diffère de CancelManualPaymentDto.reason.maxLength'
+    )
 
     const cancelResponseSchema = schemas.CancelManualPaymentResponseDto
     assert.ok(cancelResponseSchema?.properties, 'CancelManualPaymentResponseDto absent du contrat API')

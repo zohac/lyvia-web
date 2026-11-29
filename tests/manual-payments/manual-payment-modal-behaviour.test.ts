@@ -25,6 +25,7 @@ import type {
 } from '../../app/features/manual-payments/api/manual-payment.contract'
 import { ApiFetchError } from '../../app/services/api/api-error'
 import { renderSfc } from '../helpers/render-sfc'
+import { NUXT_UI_STUBS } from '../helpers/nuxt-ui-stubs'
 import { consultationAppointment, consultationPricePlan } from './fixtures'
 
 const MODAL = 'app/components/organisms/ProviderCalendarManualPaymentModal.vue'
@@ -33,57 +34,6 @@ const SERVICE = path.resolve(process.cwd(), 'app/features/manual-payments/servic
 // machine voit une AUTRE classe `ApiFetchError` que le test et `instanceof`
 // échoue — les codes nommés ne seraient alors jamais reconnus.
 const API_ERROR = path.resolve(process.cwd(), 'app/services/api/api-error.ts')
-
-type SlotMap = Record<string, (() => Vue.VNode[]) | undefined>
-
-const UModal = {
-  name: 'UModal',
-  props: ['open', 'fullscreen', 'dismissible', 'title'],
-  setup: (props: Record<string, unknown>, { slots }: { slots: SlotMap }) => () =>
-    Vue.h('div', { 'data-stub': 'UModal', 'data-open': String(props.open ?? false) }, [
-      Vue.h('h2', { 'data-stub': 'UModalTitle' }, String(props.title ?? '')),
-      ...(slots.description?.() ?? []),
-      ...(slots.body?.() ?? []),
-      ...(slots.footer?.() ?? [])
-    ])
-}
-
-const UFormField = {
-  name: 'UFormField',
-  props: ['label', 'name', 'error', 'help', 'ui'],
-  setup: (props: Record<string, unknown>, { slots }: { slots: SlotMap }) => () =>
-    Vue.h('div', { 'data-form-field': String(props.name ?? '') }, [
-      Vue.h('label', { 'data-label': String(props.label ?? ''), 'for': String(props.name ?? '') }, String(props.label ?? '')),
-      ...(slots.default?.() ?? []),
-      props.error ? Vue.h('p', { 'data-field-error': '' }, String(props.error)) : null,
-      props.help ? Vue.h('p', { 'data-field-help': '' }, String(props.help)) : null
-    ])
-}
-
-const UButton = {
-  name: 'UButton',
-  props: ['color', 'variant', 'size', 'icon', 'loading', 'disabled'],
-  emits: ['click'],
-  setup: (props: Record<string, unknown>, { slots, emit }: { slots: SlotMap, emit: (event: string) => void }) => () =>
-    Vue.h('button', {
-      'data-stub': 'UButton',
-      'data-icon': String(props.icon ?? ''),
-      'disabled': Boolean(props.disabled),
-      'onClick': () => {
-        if (!props.disabled) emit('click')
-      }
-    }, slots.default?.() ?? [])
-}
-
-const STUBS = {
-  UModal,
-  UFormField,
-  UButton,
-  UAlert: { name: 'UAlert', props: [], setup: () => () => Vue.h('div', { 'data-stub': 'UAlert' }) },
-  USelect: { name: 'USelect', props: [], setup: () => () => Vue.h('div', { 'data-stub': 'USelect' }) },
-  UInput: { name: 'UInput', props: [], setup: () => () => Vue.h('div', { 'data-stub': 'UInput' }) },
-  UTextarea: { name: 'UTextarea', props: [], setup: () => () => Vue.h('div', { 'data-stub': 'UTextarea' }) }
-}
 
 interface Mounted {
   html: string
@@ -121,7 +71,7 @@ async function mount(options: {
       useToast: () => ({ add: () => {} }),
       useMediaQuery: () => (Vue.ref(true))
     },
-    stubs: STUBS,
+    stubs: NUXT_UI_STUBS,
     mocks: {
       [SERVICE]: {
         recordManualPayment: async (appointmentId: string, body: RecordManualPaymentRequest) => {

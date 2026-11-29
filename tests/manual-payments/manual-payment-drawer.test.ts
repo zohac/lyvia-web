@@ -23,50 +23,10 @@ import * as Vue from 'vue'
 
 import { renderSfc } from '../helpers/render-sfc'
 import { collect, fire } from '../helpers/sfc-vnode-harness'
+import { NUXT_UI_STUBS, UButton } from '../helpers/nuxt-ui-stubs'
 import { consultationAppointment } from './fixtures'
 
 const DRAWER = 'app/components/organisms/ProviderCalendarAppointmentDrawer.vue'
-
-type SlotMap = Record<string, (() => Vue.VNode[]) | undefined>
-
-const USlideover = {
-  name: 'USlideover',
-  props: ['open', 'dismissible', 'title', 'ui'],
-  setup: (_props: Record<string, unknown>, { slots }: { slots: SlotMap }) => () =>
-    Vue.h('div', { 'data-stub': 'USlideover' }, [
-      ...(slots.title?.() ?? []),
-      ...(slots.description?.() ?? []),
-      ...(slots.body?.() ?? []),
-      ...(slots.default?.() ?? []),
-      ...(slots.footer?.() ?? [])
-    ])
-}
-
-const UButton = {
-  name: 'UButton',
-  props: ['color', 'variant', 'size', 'icon', 'loading', 'disabled'],
-  setup: (props: Record<string, unknown>, { slots }: { slots: SlotMap }) => () =>
-    Vue.h('button', {
-      'data-stub': 'UButton',
-      'data-icon': String(props.icon ?? ''),
-      'data-disabled': String(props.disabled ?? false),
-      'disabled': Boolean(props.disabled)
-    }, slots.default?.() ?? [])
-}
-
-const UTooltip = {
-  name: 'UTooltip',
-  props: ['text'],
-  setup: (_props: Record<string, unknown>, { slots }: { slots: SlotMap }) => () =>
-    Vue.h('div', { 'data-stub': 'UTooltip' }, slots.default?.() ?? [])
-}
-
-const STUBS = {
-  USlideover,
-  UButton,
-  UTooltip,
-  UAlert: { name: 'UAlert', props: [], setup: () => () => Vue.h('div', { 'data-stub': 'UAlert' }) }
-}
 
 interface Mounted {
   html: string
@@ -93,7 +53,7 @@ async function mountDrawer(options: {
     },
     // Le SFC du tiroir s'appuie sur les auto-imports Nuxt (`computed`, `ref`, `watch`…).
     globals: { ...Vue, useToast: () => ({ add: () => {} }) },
-    stubs: STUBS,
+    stubs: NUXT_UI_STUBS,
     inspect: (rendered) => { all = collect(rendered.subTree as Vue.VNode) }
   })
   return { html, all, recorded }
