@@ -4,6 +4,11 @@ import { getAppointmentTypeConfig, getAppointmentDisplayStatus, STATUS_CONFIG } 
 import type { ConsultationPricePlanById } from '../../features/calendar/presentation/appointment-pricing'
 import { formatConsultationDrawerSummary, formatCurrency, getConsultationPricePlan } from '../../features/calendar/presentation/appointment-pricing'
 import { useStripeLinks } from '../../features/stripe/useStripeLinks'
+import {
+  paymentMethodLabel,
+  type AppointmentPaymentItem
+} from '../../features/manual-payments/api/manual-payment.contract'
+import { formatPaymentDate, getPaymentStatusMeta } from '../../features/clients/domain/clients'
 
 const TYPE_ICON: Record<ProviderAppointmentListItem['type'], string> = {
   discovery: 'lucide:phone',
@@ -25,18 +30,27 @@ const props = withDefaults(
     actionPending?: boolean
     actionError?: string | null
     actionFieldErrors?: Record<string, string>
+    vatFranchiseActive?: boolean
+    payments?: AppointmentPaymentItem[]
+    paymentsLoading?: boolean
+    paymentsError?: string | null
   }>(),
   {
     consultationPricePlansById: () => ({}),
     actionPending: false,
     actionError: null,
-    actionFieldErrors: () => ({})
+    actionFieldErrors: () => ({}),
+    vatFranchiseActive: false,
+    payments: () => [],
+    paymentsLoading: false,
+    paymentsError: null
   }
 )
 
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
-  (e: 'edit' | 'request-cancel' | 'mark-completed', payload: { appointmentId: string }): void
+  (e: 'edit' | 'request-cancel' | 'mark-completed' | 'record-manual-payment', payload: { appointmentId: string }): void
+  (e: 'cancel-manual-payment', payload: { paymentId: string }): void
 }>()
 
 const clientName = computed(() => {
@@ -121,6 +135,16 @@ const canMarkCompleted = computed(() => {
   return appointmentStart < now
 })
 
+const canRecordManualPayment = computed(() => {
+  const appointment = props.appointment
+  if (!appointment) return false
+  if (appointment.type !== 'consultation') return false
+  if (appointment.status !== 'scheduled') return false
+  if (appointment.paymentStatus !== 'unpaid') return false
+  if (!props.vatFranchiseActive) return false
+  return true
+})
+
 const markCompletedDisabledReason = computed(() => {
   const appointment = props.appointment
   if (!appointment) return 'Aucun rendez-vous sélectionné.'
@@ -176,6 +200,32 @@ function requestMarkCompleted() {
   if (!appointment) return
   if (!canMarkCompleted.value) return
   emit('mark-completed', { appointmentId: appointment.id })
+}
+
+function requestRecordManualPayment() {
+  const appointment = props.appointment
+  if (!appointment) return
+  if (!canRecordManualPayment.value) return
+  emit('record-manual-payment', { appointmentId: appointment.id })
+}
+
+function requestCancelManualPayment(paymentId: string) {
+  emit('cancel-manual-payment', { paymentId })
+}
+
+/**
+ * `status` est transporté par le contrat et lu nulle part avant ce correctif :
+ * une tentative Stripe `failed` (ou `pending`) s'affichait « Stripe · 60,00 € »
+ * et se lisait comme un encaissement. Seuls les statuts non aboutis sont
+ * annotés (« En attente », « Échoué »), avec les libellés partagés de
+ * `getPaymentStatusMeta` (`PaymentLine.vue`).
+ */
+function pendingStatusLabel(payment: AppointmentPaymentItem): string | null {
+  return payment.status === 'succeeded' ? null : getPaymentStatusMeta(payment.status).label
+}
+
+function pendingStatusColor(payment: AppointmentPaymentItem): 'warning' | 'error' {
+  return getPaymentStatusMeta(payment.status).color === 'error' ? 'error' : 'warning'
 }
 
 const consultationPricingSummary = computed(() => {
@@ -376,7 +426,11 @@ async function copyMeetingLink() {
               {{ consultationPricingSummary.subtitle }}
             </p>
             <p v-if="paymentLabel">
-              {{ appointment.paymentStatus === 'paid' ? 'Réglé · virement Stripe à venir' : 'Paiement en attente' }}
+              {{ appointment.paymentStatus === 'paid'
+                ? (appointment.stripePaymentIntentId
+                  ? 'Réglé · virement Stripe à venir'
+                  : 'Réglé hors Stripe')
+                : 'Paiement en attente' }}
             </p>
           </div>
         </section>
@@ -437,6 +491,122 @@ async function copyMeetingLink() {
               Aucune note pour le moment.
             </p>
           </div>
+        </section>
+
+        <!-- Paiements : liste (annulés inclus), avec annulation d'un paiement manuel non annulé. -->
+        <section
+          class="rounded-2xl border border-[color:var(--color-brand-subtle)] bg-[color:var(--color-surface-card)] p-5"
+        >
+          <div class="flex items-center justify-between gap-3">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]">
+              Paiements
+            </h3>
+          </div>
+
+          <p
+            v-if="paymentsLoading"
+            class="mt-3 text-sm text-[color:var(--color-text-muted)]"
+          >
+            Chargement des paiements…
+          </p>
+
+          <!--
+            Un échec de lecture n'est pas une absence : dire « Aucun paiement
+            enregistré » sur un 401/5xx ferait croire que le paiement n'a jamais
+            été noté (et inviterait à le saisir deux fois).
+          -->
+          <p
+            v-else-if="paymentsError"
+            class="mt-3 text-sm font-medium text-[color:var(--color-error)]"
+          >
+            {{ paymentsError }}
+          </p>
+
+          <p
+            v-else-if="!payments || payments.length === 0"
+            class="mt-3 text-sm text-[color:var(--color-text-muted)]"
+          >
+            Aucun paiement enregistré.
+          </p>
+
+          <ul
+            v-else
+            class="mt-3 space-y-3"
+          >
+            <li
+              v-for="payment in payments"
+              :key="payment.id"
+              class="flex items-start justify-between gap-3 rounded-xl border border-[color:var(--color-brand-subtle)] bg-[color:var(--color-surface-page)] p-3"
+            >
+              <div class="min-w-0 flex-1">
+                <p class="text-sm font-semibold text-[color:var(--color-text-primary)]">
+                  {{ paymentMethodLabel(payment) }} · {{ formatCurrency(payment.amountCents) }}
+                </p>
+                <UBadge
+                  v-if="pendingStatusLabel(payment)"
+                  :color="pendingStatusColor(payment)"
+                  variant="soft"
+                  size="xs"
+                  class="mt-1"
+                >
+                  {{ pendingStatusLabel(payment) }}
+                </UBadge>
+                <p
+                  v-if="payment.receivedAt"
+                  class="text-xs text-[color:var(--color-text-muted)]"
+                >
+                  Reçu le {{ formatPaymentDate(payment.receivedAt, timeZone) }}
+                </p>
+                <p
+                  v-if="payment.cancelledAt"
+                  class="text-xs font-semibold text-[color:var(--color-error,#dc2626)]"
+                >
+                  Annulé le {{ formatPaymentDate(payment.cancelledAt, timeZone) }}
+                </p>
+              </div>
+              <UButton
+                v-if="payment.source === 'manual' && !payment.cancelledAt"
+                color="error"
+                variant="soft"
+                size="xs"
+                icon="lucide:ban"
+                :disabled="actionPending"
+                @click="requestCancelManualPayment(payment.id)"
+              >
+                Annuler le paiement
+              </UButton>
+            </li>
+          </ul>
+        </section>
+
+        <!--
+          Paiement manuel : la section ET son bouton ne sont pas proposés sans
+          franchise en base active (AC « le bouton n’est pas proposé »). La
+          lecture de la franchise échoue en fail-closed (`vatFranchiseActive`
+          reste faux) : on ne propose pas une action que l’API refusera.
+        -->
+        <section
+          v-if="canRecordManualPayment"
+          class="rounded-2xl border border-[color:var(--color-brand-subtle)] bg-[color:var(--color-surface-card)] p-5"
+        >
+          <div class="flex items-center justify-between gap-3">
+            <h3 class="text-[11px] font-bold uppercase tracking-wider text-[color:var(--color-text-muted)]">
+              Paiement manuel
+            </h3>
+            <UButton
+              color="primary"
+              variant="soft"
+              size="xs"
+              icon="lucide:banknote"
+              :disabled="actionPending"
+              @click="requestRecordManualPayment"
+            >
+              Enregistrer un paiement
+            </UButton>
+          </div>
+          <p class="mt-3 text-sm text-[color:var(--color-text-muted)]">
+            Notez un règlement par virement, chèque ou espèces. La séance passera à « payée ».
+          </p>
         </section>
 
         <!-- Clôture (consultation) -->

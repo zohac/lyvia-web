@@ -167,7 +167,7 @@
               class="divide-y divide-[color:var(--color-border-subtle)]"
             >
               <div
-                v-for="payment in payments.slice(0, 3)"
+                v-for="payment in paymentPreviewLines.slice(0, 3)"
                 :key="payment.id"
                 class="flex items-center justify-between py-2.5 first:pt-0 last:pb-0"
               >
@@ -175,17 +175,28 @@
                   <span
                     class="h-2 w-2 rounded-full"
                     :class="{
-                      'bg-[color:var(--color-success-500)]': payment.status === 'succeeded',
-                      'bg-[color:var(--color-warning)]': payment.status === 'pending',
-                      'bg-[color:var(--color-error-500)]': payment.status === 'failed'
+                      'bg-[color:var(--color-success-500)]': payment.tone === 'success',
+                      'bg-[color:var(--color-neutral-400)]': payment.tone === 'neutral',
+                      'bg-[color:var(--color-error-500)]': payment.tone === 'danger'
                     }"
                   />
                   <span class="text-sm text-[color:var(--color-text-secondary)]">
-                    {{ formatPaymentDate(payment.createdAt) }}
+                    {{ payment.date }}
+                  </span>
+                  <span
+                    v-if="payment.cancelled"
+                    class="text-xs text-[color:var(--color-error-600)]"
+                  >
+                    Annulé
                   </span>
                 </div>
-                <span class="text-sm font-medium text-[color:var(--color-text-primary)]">
-                  {{ formatPrice(payment.amountCents) }}
+                <span
+                  class="text-sm font-medium"
+                  :class="payment.cancelled
+                    ? 'text-[color:var(--color-text-muted)] line-through'
+                    : 'text-[color:var(--color-text-primary)]'"
+                >
+                  {{ payment.amount }}
                 </span>
               </div>
 
@@ -278,8 +289,12 @@
 import type { RequestType, RequestReason } from '../../components/organisms/ClientConsultationRequestModal.vue'
 import type { ClientPaymentListItem } from '../../features/payments/api/client-payments.contract'
 import type { CancellationReason, RescheduleReason } from '../../features/consultation/api/appointment-request.contract'
-import { useClientNextConsultation, formatDateLong, formatPrice } from '../../features/consultation/useClientNextConsultation'
+import { useClientNextConsultation, formatDateLong } from '../../features/consultation/useClientNextConsultation'
 import { resolvePaymentBanner, resolveGreetingSubtitle } from '../../features/consultation/domain/dashboard-banner'
+import {
+  resolveClientPaymentsSummaryLabel,
+  toClientPaymentPreviewLines
+} from '../../features/payments/domain/client-payments-preview'
 import { listClientPayments } from '../../features/payments/services/client-payments.service'
 import { requestCancellation, requestReschedule } from '../../features/consultation/services/appointment-request.service'
 
@@ -343,15 +358,10 @@ const greetingSubtitle = computed(() => resolveGreetingSubtitle({
 }))
 
 /**
- * Format payment date for display
+ * Payments preview lines: date, amount, dot tone and cancellation come from the
+ * shared domain, never from a local rule (a cancelled line is not a cash-in).
  */
-function formatPaymentDate(dateStr: string): string {
-  const date = new Date(dateStr)
-  return new Intl.DateTimeFormat('fr-FR', {
-    day: 'numeric',
-    month: 'short'
-  }).format(date)
-}
+const paymentPreviewLines = computed(() => toClientPaymentPreviewLines(payments.value))
 
 /**
  * Computed label for next appointment in Aperçu sidebar
@@ -379,19 +389,14 @@ const nextAppointmentLabel = computed(() => {
 })
 
 /**
- * Computed label for payments summary in Aperçu sidebar
+ * Computed label for payments summary in Aperçu sidebar — a cancelled payment
+ * is excluded, it is not a cash-in.
  */
-const paymentsSummaryLabel = computed(() => {
-  if (paymentsPending.value) return 'Chargement...'
-  if (paymentsError.value) return 'Erreur'
-  if (!payments.value.length) return 'Aucun paiement'
-
-  const succeeded = payments.value.filter(p => p.status === 'succeeded')
-  if (!succeeded.length) return 'Aucun paiement effectué'
-
-  const total = succeeded.reduce((sum, p) => sum + p.amountCents, 0)
-  return `${succeeded.length} paiement${succeeded.length > 1 ? 's' : ''} · ${formatPrice(total)}`
-})
+const paymentsSummaryLabel = computed(() => resolveClientPaymentsSummaryLabel({
+  pending: paymentsPending.value,
+  errorMessage: paymentsError.value,
+  payments: payments.value
+}))
 
 /**
  * RF5: Modal state for cancellation/reschedule requests

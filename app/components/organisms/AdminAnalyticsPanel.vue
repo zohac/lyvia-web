@@ -16,7 +16,7 @@
     >
       <div class="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
         <USkeleton
-          v-for="i in 4"
+          v-for="i in 6"
           :key="i"
           class="h-32 rounded-3xl"
         />
@@ -68,6 +68,20 @@
           :value="data.kpis.revenue.value"
           :delta="data.kpis.revenue.delta"
           icon="lucide:wallet"
+          format="currency"
+        />
+        <KpiCard
+          label="Revenus Stripe"
+          :value="data.kpis.revenueStripe.value"
+          :delta="data.kpis.revenueStripe.delta"
+          icon="lucide:credit-card"
+          format="currency"
+        />
+        <KpiCard
+          label="Revenus hors Stripe"
+          :value="data.kpis.revenueManual.value"
+          :delta="data.kpis.revenueManual.delta"
+          icon="lucide:banknote"
           format="currency"
         />
       </section>
@@ -167,6 +181,8 @@ type TopProviderEntry = {
   visitors: number
   conversionRate: number
   revenue: number
+  revenueStripe: number
+  revenueManual: number
 }
 
 type TenantStatEntry = {
@@ -177,6 +193,8 @@ type TenantStatEntry = {
   pageViews: number
   discoveryBooked: number
   revenue: number
+  revenueStripe: number
+  revenueManual: number
 }
 
 type AdminAnalyticsResponse = {
@@ -186,6 +204,8 @@ type AdminAnalyticsResponse = {
     pageViews: KpiWithDelta
     discoveryBooked: KpiWithDelta
     revenue: KpiWithDelta
+    revenueStripe: KpiWithDelta
+    revenueManual: KpiWithDelta
   }
   topProviders: TopProviderEntry[]
   tenantStats: TenantStatEntry[]
@@ -218,6 +238,8 @@ const isEmpty = computed(() => {
     && k.pageViews.value === 0
     && k.discoveryBooked.value === 0
     && k.revenue.value === 0
+    && k.revenueStripe.value === 0
+    && k.revenueManual.value === 0
     && data.value.topProviders.length === 0
 })
 

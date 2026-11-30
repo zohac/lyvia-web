@@ -54,6 +54,7 @@
         <!-- Appointments section -->
         <ClientAppointmentHistorySection
           v-if="clientProfileId"
+          ref="appointmentsSectionRef"
           :client-profile-id="clientProfileId"
           :timezone="timezoneLabel"
           :client-firstname="client?.firstname"
@@ -62,14 +63,17 @@
         <!-- Subscriptions section (X3.3) -->
         <ClientSubscriptionsSection
           v-if="clientProfileId && detail?.stage === 'active'"
+          ref="subscriptionsSectionRef"
           :client-profile-id="clientProfileId"
         />
 
         <!-- Payments section -->
         <ClientPaymentHistorySection
           v-if="clientProfileId"
+          ref="paymentsSectionRef"
           :client-profile-id="clientProfileId"
           :timezone="timezoneLabel"
+          @cancelled="handlePaymentCancelled"
         />
       </div>
 
@@ -162,6 +166,22 @@
                 class="mr-2 h-4 w-4"
               />
               Convertir en cliente
+            </UButton>
+
+            <!-- Paiement manuel d'un programme (phs-5-web) -->
+            <UButton
+              v-if="vatFranchiseActive && detail?.stage === 'active' && providerPrograms.length > 0"
+              variant="soft"
+              color="primary"
+              block
+              class="justify-start"
+              @click="openProgramPaymentModal"
+            >
+              <UIcon
+                name="lucide:credit-card"
+                class="mr-2 h-4 w-4"
+              />
+              Noter un paiement de programme
             </UButton>
 
             <!-- US-7: Pause/Reactivate actions (pause allowed from any stage except paused) -->
@@ -414,6 +434,17 @@
       </aside>
     </div>
 
+    <!-- Paiement manuel d'un programme (phs-5-web) -->
+    <ProviderProgramManualPaymentModal
+      v-if="clientProfileId"
+      :open="programPaymentModalOpen"
+      :client-profile-id="clientProfileId"
+      :client-name="client ? formatClientName(client) : ''"
+      :programs="providerPrograms"
+      @update:open="programPaymentModalOpen = $event"
+      @recorded="handleProgramPaymentRecorded"
+    />
+
     <!-- US-7: Pause confirmation modal -->
     <ClientPauseModal
       :open="pauseModalOpen"
@@ -449,6 +480,10 @@ import ClientAppointmentHistorySection from '../../../components/organisms/Clien
 import ClientPaymentHistorySection from '../../../components/organisms/ClientPaymentHistorySection.vue'
 import ClientSubscriptionsSection from '../../../components/organisms/ClientSubscriptionsSection.vue'
 import ClientPauseModal from '../../../components/organisms/ClientPauseModal.vue'
+import ProviderProgramManualPaymentModal from '../../../components/organisms/ProviderProgramManualPaymentModal.vue'
+import { getVatFranchise } from '../../../features/vat-franchise/services/vat-franchise.service'
+import { listMyPrograms } from '../../../features/programs/services/provider-programs.service'
+import type { ProgramResponse } from '../../../features/programs/api/programs.contract'
 
 definePageMeta({
   layout: 'provider',
@@ -469,6 +504,77 @@ if (!clientProfileId.value) {
 const { pending, errorMessage, detail, refresh } = await useProviderClientDetail(clientProfileId.value)
 
 const toast = useToast()
+
+// --- Paiement manuel d'un programme (phs-5-web) -----------------------------
+const vatFranchiseActive = ref(false)
+const providerPrograms = ref<ProgramResponse[]>([])
+const programPaymentModalOpen = ref(false)
+const appointmentsSectionRef = ref<InstanceType<typeof ClientAppointmentHistorySection> | null>(null)
+const subscriptionsSectionRef = ref<InstanceType<typeof ClientSubscriptionsSection> | null>(null)
+const paymentsSectionRef = ref<InstanceType<typeof ClientPaymentHistorySection> | null>(null)
+
+async function loadProgramPaymentContext() {
+  vatFranchiseActive.value = false
+  try {
+    const state = await getVatFranchise()
+    vatFranchiseActive.value = state.active === true
+  } catch {
+    vatFranchiseActive.value = false
+  }
+  try {
+    const response = await listMyPrograms()
+    providerPrograms.value = (response.programs ?? []).filter(p => p.status === 'active')
+  } catch {
+    providerPrograms.value = []
+  }
+}
+
+onMounted(() => {
+  loadProgramPaymentContext()
+})
+
+function openProgramPaymentModal() {
+  if (!vatFranchiseActive.value) return
+  programPaymentModalOpen.value = true
+}
+
+async function handleProgramPaymentRecorded() {
+  programPaymentModalOpen.value = false
+  // Succès lu sur la réponse 200 du modal (`recorded`), jamais sur une
+  // relecture : un échec de rafraîchissement ne doit pas démentir un
+  // enregistrement qui a eu lieu.
+  toast.add({ title: 'Paiement de programme enregistré', color: 'success' })
+  // Sans rechargement complet : les deux sections qui portent l'abonnement et
+  // le paiement se relisent elles-mêmes. La fiche (`detail`) n'est pas relue —
+  // elle n'affiche ni l'abonnement ni le paiement, et un `refresh()` en échec
+  // remplacerait toute la fiche par un état d'erreur juste après un succès.
+  // Les deux `reload()` gèrent leur propre erreur : elles l'affichent dans leur
+  // section, elles ne rejettent pas.
+  await subscriptionsSectionRef.value?.reload?.()
+  await paymentsSectionRef.value?.reload?.()
+}
+
+async function handlePaymentCancelled(payload: { appointmentId: string | null }) {
+  if (payload.appointmentId === null) {
+    // Décision PO : l'annulation d'un paiement de programme annule
+    // l'abonnement et laisse les séances déjà réservées couvertes. Le dire au
+    // moment où le modal se ferme, pas seulement dans sa description.
+    toast.add({
+      title: 'Paiement annulé',
+      description: 'L’abonnement est annulé ; les séances déjà réservées restent couvertes.',
+      color: 'success'
+    })
+    await subscriptionsSectionRef.value?.reload?.()
+    return
+  }
+  // Paiement d'une séance : l'API la repasse « impayée ». La liste des
+  // rendez-vous doit le dire, sinon la séance garde sa pastille « Payé ».
+  toast.add({ title: 'Paiement annulé', color: 'success' })
+  await appointmentsSectionRef.value?.reload?.()
+  // La ligne de paiement s'est déjà marquée « annulé » dans la section : pas de
+  // relecture de la liste, qui ramènerait la pagination à la première page et
+  // ferait disparaître le paiement que la praticienne vient d'annuler.
+}
 
 const client = computed(() => detail.value?.client ?? null)
 const timezoneLabel = computed(() => detail.value?.timezone ?? 'Europe/Paris')

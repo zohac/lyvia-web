@@ -1,4 +1,5 @@
 import type { ContactConsentSource } from '../../consent/contact-consent'
+import type { PaymentMethod, PaymentSource } from '../../payments/api/provider-payments.contract'
 
 /**
  * Client stage in the journey (source of truth from ClientProfile).
@@ -438,10 +439,20 @@ export type PaymentDisplayItem = {
   status: PaymentStatus
   receiptUrl: string | null
   createdAt: string
+  source?: PaymentSource
+  method?: PaymentMethod
+  receivedAt?: string | null
+  cancelledAt?: string | null
 }
 
 /**
  * Payment item in paginated payments list.
+ *
+ * `source`, `method`, `receivedAt` and `cancelledAt` are REQUIRED by
+ * `ProviderClientPaymentHistoryItemDto`: `PaymentLine` reads them to show the
+ * collection method and the « Annulé » state of a manual payment, and the
+ * OpenAPI contract check crosses this type with that DTO so a rename cannot
+ * silently empty the display.
  */
 export type ProviderClientPaymentItem = {
   id: string
@@ -456,6 +467,10 @@ export type ProviderClientPaymentItem = {
   status: PaymentStatus
   receiptUrl: string | null
   createdAt: string
+  source: PaymentSource
+  method: PaymentMethod
+  receivedAt: string | null
+  cancelledAt: string | null
 }
 
 /**

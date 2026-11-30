@@ -88,12 +88,29 @@
         v-else
         class="space-y-3"
       >
-        <PaymentLine
+        <div
           v-for="payment in payments"
           :key="payment.id"
-          :payment="payment"
-          :timezone="timezone"
-        />
+          class="flex items-center gap-2"
+        >
+          <div class="min-w-0 flex-1">
+            <PaymentLine
+              :payment="payment"
+              :timezone="timezone"
+            />
+          </div>
+          <UButton
+            v-if="payment.source === 'manual' && !payment.cancelledAt"
+            variant="ghost"
+            color="error"
+            size="sm"
+            icon="i-lucide-ban"
+            :aria-label="cancelLabel(payment)"
+            @click="openCancelModal(payment)"
+          >
+            Annuler
+          </UButton>
+        </div>
 
         <!-- Load more button -->
         <div
@@ -115,6 +132,14 @@
         </div>
       </div>
     </div>
+
+    <ProviderCalendarCancelManualPaymentModal
+      :open="cancelModalOpen"
+      :payment="cancelPayment"
+      :time-zone="timezone"
+      @update:open="cancelModalOpen = $event"
+      @cancelled="handleCancelled"
+    />
   </UCard>
 </template>
 
@@ -125,8 +150,10 @@ import type {
 } from '../../features/clients/api/clients.contract'
 import { getProviderClientPayments } from '../../features/clients/services/provider-client-payments.service'
 import { mapProviderClientsErrorToMessage } from '../../features/clients/api/clients-error'
+import { formatCurrency } from '../../features/analytics/helpers/format-kpi'
 import PaymentFilters from '../molecules/PaymentFilters.vue'
 import PaymentLine from '../molecules/PaymentLine.vue'
+import ProviderCalendarCancelManualPaymentModal from './ProviderCalendarCancelManualPaymentModal.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -149,6 +176,10 @@ const props = withDefaults(
   }
 )
 
+const emit = defineEmits<{
+  (event: 'cancelled', payload: { paymentId: string, cancelledAt: string, appointmentId: string | null }): void
+}>()
+
 const sectionId = useId()
 const isExpanded = ref(props.defaultExpanded)
 
@@ -161,6 +192,9 @@ const nextCursor = ref<string | null>(null)
 const loading = ref(true)
 const loadingMore = ref(false)
 const errorMessage = ref<string | null>(null)
+
+const cancelPayment = ref<ProviderClientPaymentItem | null>(null)
+const cancelModalOpen = ref(false)
 
 // Pagination
 const PAGE_SIZE = 20
@@ -225,8 +259,39 @@ function handleLoadMore(): void {
   }
 }
 
+function openCancelModal(payment: ProviderClientPaymentItem): void {
+  cancelPayment.value = payment
+  cancelModalOpen.value = true
+}
+
+/**
+ * Nom accessible du bouton : la liste peut porter plusieurs lignes, un simple
+ * « Annuler » ne dit pas laquelle (lecteur d'écran). Le montant et la date sont
+ * exactement ce que la ligne affiche.
+ */
+function cancelLabel(payment: ProviderClientPaymentItem): string {
+  return `Annuler le paiement de ${formatCurrency(payment.amountCents)}`
+}
+
+async function handleCancelled(payload: { paymentId: string, cancelledAt: string }): Promise<void> {
+  cancelModalOpen.value = false
+  // Mise à jour locale : marquer la ligne annulée.
+  const index = payments.value.findIndex(p => p.id === payload.paymentId)
+  if (index !== -1) {
+    const current = payments.value[index]
+    if (current) {
+      payments.value[index] = { ...current, cancelledAt: payload.cancelledAt }
+    }
+  }
+  cancelPayment.value = null
+  const cancelledItem = index !== -1 ? payments.value[index] : null
+  emit('cancelled', { paymentId: payload.paymentId, cancelledAt: payload.cancelledAt, appointmentId: cancelledItem?.appointmentId ?? null })
+}
+
 // Initial fetch
 onMounted(() => {
   fetchPayments()
 })
+
+defineExpose({ reload: () => fetchPayments() })
 </script>

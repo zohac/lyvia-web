@@ -17,6 +17,8 @@ const props = defineProps<{
 
 const { subscriptions, loading, error, load } = useClientSubscriptions(props.clientProfileId)
 
+defineExpose({ reload: load })
+
 onMounted(() => load())
 </script>
 
