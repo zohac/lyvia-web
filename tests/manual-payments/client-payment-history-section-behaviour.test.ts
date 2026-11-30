@@ -156,6 +156,7 @@ async function mount(options: {
     props: {
       clientProfileId: 'client-1',
       timezone: options.timezone ?? 'Europe/Paris',
+      canCollect: true,
       onCancelled: (payload: unknown) => events.push({ name: 'cancelled', payload })
     },
     globals: {

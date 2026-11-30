@@ -39,12 +39,14 @@ const CLIENTS_SERVICE = path.resolve(process.cwd(), 'app/features/clients/servic
 const CLIENT_DETAIL_SERVICE = path.resolve(process.cwd(), 'app/features/clients/services/provider-client-detail.service.ts')
 const VAT_SERVICE = path.resolve(process.cwd(), 'app/features/vat-franchise/services/vat-franchise.service.ts')
 const PROGRAMS_SERVICE = path.resolve(process.cwd(), 'app/features/programs/services/provider-programs.service.ts')
+const PRICING_SERVICE = path.resolve(process.cwd(), 'app/features/pricing/services/provider-consultation-pricing.service.ts')
 
 const APPOINTMENTS_SECTION = path.resolve(process.cwd(), 'app/components/organisms/ClientAppointmentHistorySection.vue')
 const SUBSCRIPTIONS_SECTION = path.resolve(process.cwd(), 'app/components/organisms/ClientSubscriptionsSection.vue')
 const PAYMENTS_SECTION = path.resolve(process.cwd(), 'app/components/organisms/ClientPaymentHistorySection.vue')
 const PAUSE_MODAL = path.resolve(process.cwd(), 'app/components/organisms/ClientPauseModal.vue')
 const PROGRAM_MODAL = path.resolve(process.cwd(), 'app/components/organisms/ProviderProgramManualPaymentModal.vue')
+const MANUAL_PAYMENT_MODAL = path.resolve(process.cwd(), 'app/components/organisms/ProviderCalendarManualPaymentModal.vue')
 
 type SlotMap = Record<string, (() => Vue.VNode[]) | undefined>
 
@@ -134,6 +136,12 @@ const STUBS = {
     setup: (_props: Record<string, unknown>, { slots }: { slots: SlotMap }) => () =>
       Vue.h('span', { 'data-stub': 'UBadge' }, slots.default?.() ?? [])
   },
+  UModal: {
+    name: 'UModal',
+    props: ['open', 'fullscreen', 'dismissible', 'title'],
+    emits: ['update:open'],
+    setup: () => () => Vue.h('div', { 'data-stub': 'UModal' })
+  },
   UAlert: {
     name: 'UAlert',
     props: ['color', 'variant', 'title', 'description', 'icon'],
@@ -176,7 +184,8 @@ const MOUNTED_CHILDREN = {
   [SUBSCRIPTIONS_SECTION]: inertStub('ClientSubscriptionsSection'),
   [PAYMENTS_SECTION]: inertStub('ClientPaymentHistorySection'),
   [PAUSE_MODAL]: inertStub('ClientPauseModal'),
-  [PROGRAM_MODAL]: ProgramModalStub
+  [PROGRAM_MODAL]: ProgramModalStub,
+  [MANUAL_PAYMENT_MODAL]: inertStub('ProviderCalendarManualPaymentModal')
 }
 
 interface SfcInstance {
@@ -282,6 +291,13 @@ async function mountPage(behaviour: Behaviour = {}): Promise<Mounted> {
           calls.programs += 1
           return await programs()
         }
+      },
+      [PRICING_SERVICE]: {
+        listMyConsultationPricePlans: async () => ({
+          providerId: 'provider-1',
+          currency: 'EUR',
+          plans: []
+        })
       },
       ...MOUNTED_CHILDREN
     },

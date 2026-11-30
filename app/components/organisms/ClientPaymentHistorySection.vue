@@ -40,6 +40,18 @@
         @update:status="handleStatusChange"
       />
 
+      <!-- « À encaisser » — une consultation impayée n'est PAS un paiement -->
+      <UnpaidConsultationList
+        v-if="collections.length > 0"
+        :consultations="collections"
+        :consultation-price-plans-by-id="consultationPricePlansById"
+        :time-zone="timezone"
+        :can-collect="canCollect"
+        :show-franchise-message="showFranchiseMessage"
+        class="mb-4"
+        @collect="emit('collect', $event)"
+      />
+
       <!-- Loading skeleton -->
       <div
         v-if="loading"
@@ -148,11 +160,15 @@ import type {
   PaymentStatus,
   ProviderClientPaymentItem
 } from '../../features/clients/api/clients.contract'
+import type { ConsultationPricePlanById } from '../../features/calendar/presentation/appointment-pricing'
+import type { ManualPaymentAppointment } from '../../features/manual-payments/domain/unpaid-consultations'
+import { collectCoveringAppointmentIds, filterAwaitingCollection } from '../../features/manual-payments/domain/unpaid-consultations'
 import { getProviderClientPayments } from '../../features/clients/services/provider-client-payments.service'
 import { mapProviderClientsErrorToMessage } from '../../features/clients/api/clients-error'
 import { formatCurrency } from '../../features/analytics/helpers/format-kpi'
 import PaymentFilters from '../molecules/PaymentFilters.vue'
 import PaymentLine from '../molecules/PaymentLine.vue'
+import UnpaidConsultationList from '../molecules/UnpaidConsultationList.vue'
 import ProviderCalendarCancelManualPaymentModal from './ProviderCalendarCancelManualPaymentModal.vue'
 
 const props = withDefaults(
@@ -169,15 +185,34 @@ const props = withDefaults(
      * Initial expanded state.
      */
     defaultExpanded?: boolean
+    /**
+     * Consultations impayées de la cliente, déjà calculées par la fiche.
+     * Affichées dans « À encaisser » : elles ne comptent PAS dans les paiements.
+     */
+    consultations?: ManualPaymentAppointment[]
+    /** Index des tarifs, pour afficher le montant de chaque consultation. */
+    consultationPricePlansById?: ConsultationPricePlanById
+    /**
+     * Franchise en base de TVA active. **Obligatoire** : faux, les
+     * consultations restent visibles mais aucune n'offre « Encaisser »
+     * (CAP-7, fail-closed).
+     */
+    canCollect: boolean
+    /** `true` seulement quand la franchise est connue et inactive. */
+    showFranchiseMessage?: boolean
   }>(),
   {
     timezone: 'Europe/Paris',
-    defaultExpanded: true
+    defaultExpanded: true,
+    consultations: () => [],
+    consultationPricePlansById: () => ({}),
+    showFranchiseMessage: false
   }
 )
 
 const emit = defineEmits<{
   (event: 'cancelled', payload: { paymentId: string, cancelledAt: string, appointmentId: string | null }): void
+  (event: 'collect', appointment: ManualPaymentAppointment): void
 }>()
 
 const sectionId = useId()
@@ -200,10 +235,27 @@ const cancelModalOpen = ref(false)
 const PAGE_SIZE = 20
 const hasMore = computed(() => nextCursor.value !== null)
 
+/**
+ * « À encaisser » : les consultations impayées qui ne sont pas déjà portées par
+ * un paiement **en attente**. L'ensemble des séances couvertes est accumulé à
+ * chaque lecture réussie — un filtre remplace la page et une lecture en échec
+ * vide la liste, mais aucun des deux ne doit ré-offrir une consultation déjà
+ * couverte (fail-open interdit).
+ */
+const coveredAppointmentIds = ref<Set<string>>(new Set())
+
+const collections = computed(() => filterAwaitingCollection(props.consultations, coveredAppointmentIds.value))
+
+function rememberCoveringPayments(items: ProviderClientPaymentItem[]): void {
+  const covering = collectCoveringAppointmentIds(items)
+  if (covering.size === 0) return
+  coveredAppointmentIds.value = new Set([...coveredAppointmentIds.value, ...covering])
+}
+
 // Labels
 const totalLabel = computed(() => {
   const count = payments.value.length
-  if (count === 0) return 'Aucun'
+  if (count === 0) return 'Aucun paiement'
   return `${count} ${count === 1 ? 'paiement' : 'paiements'}`
 })
 
@@ -240,6 +292,7 @@ async function fetchPayments(cursor?: string): Promise<void> {
       payments.value = response.items
     }
     nextCursor.value = response.page.nextCursor
+    rememberCoveringPayments(response.items)
   } catch (err) {
     errorMessage.value = mapProviderClientsErrorToMessage(err, 'Impossible de charger les paiements.')
   } finally {

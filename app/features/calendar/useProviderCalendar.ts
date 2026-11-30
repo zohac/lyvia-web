@@ -26,7 +26,8 @@ import { createUuidV4 } from '../../utils/uuid'
 import { useAuthState } from '../auth/state/auth.state'
 import { ApiFetchError } from '../../services/api/api-error'
 import { listMyConsultationPricePlans } from '../pricing/services/provider-consultation-pricing.service'
-import type { ConsultationPricePlan, ListConsultationPricePlansResponse } from '../consultation/api/consultation.contract'
+import type { ListConsultationPricePlansResponse } from '../consultation/api/consultation.contract'
+import { buildConsultationPricePlanById, type ConsultationPricePlanById } from './presentation/appointment-pricing'
 
 type CalendarFilters = {
   type?: ProviderCalendarAppointmentType
@@ -83,7 +84,7 @@ export async function useProviderCalendar() {
   const data = ref<ListProviderAppointmentsResponse | null>(null)
 
   const pricingCache = useState<Record<string, PricingCacheEntry>>('__lyvia_provider_consultation_pricing_swr__', () => ({}))
-  const consultationPricePlansById = ref<Record<string, ConsultationPricePlan>>({})
+  const consultationPricePlansById = ref<ConsultationPricePlanById>({})
 
   const pending = ref(false)
   const errorMessage = ref<string | null>(null)
@@ -135,15 +136,6 @@ export async function useProviderCalendar() {
 
   function goNext() {
     anchorDate.value = shiftAnchorDate(anchorDate.value, { view: view.value, direction: 1, timeZone: timeZone.value })
-  }
-
-  function buildConsultationPricePlanById(response: ListConsultationPricePlansResponse | null): Record<string, ConsultationPricePlan> {
-    if (!response) return {}
-    const output: Record<string, ConsultationPricePlan> = {}
-    for (const plan of response.plans) {
-      output[plan.id] = plan
-    }
-    return output
   }
 
   async function refreshConsultationPricing(options: { revalidate?: boolean } = {}): Promise<void> {
