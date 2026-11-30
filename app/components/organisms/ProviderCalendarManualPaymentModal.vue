@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
-import type { ProviderAppointmentListItem } from '../../features/calendar/api/calendar.contract'
 import type { ConsultationPricePlanById } from '../../features/calendar/presentation/appointment-pricing'
+import type { ManualPaymentAppointment } from '../../features/manual-payments/domain/unpaid-consultations'
 import { getConsultationPricePlan } from '../../features/calendar/presentation/appointment-pricing'
 import { formatCurrency } from '../../features/analytics/helpers/format-kpi'
 import { createManualPayment } from '../../features/manual-payments/createManualPayment'
+import { formatAppointmentDateTime } from '../../features/manual-payments/domain/appointment-date-label'
 import { recordManualPayment } from '../../features/manual-payments/services/manual-payment.service'
 import type { RecordManualPaymentResponse } from '../../features/manual-payments/api/manual-payment.contract'
 import ManualPaymentFormFields from '../molecules/ManualPaymentFormFields.vue'
@@ -12,7 +13,7 @@ import ManualPaymentFormFields from '../molecules/ManualPaymentFormFields.vue'
 const props = withDefaults(
   defineProps<{
     open: boolean
-    appointment: ProviderAppointmentListItem | null
+    appointment: ManualPaymentAppointment | null
     timeZone: string
     consultationPricePlansById?: ConsultationPricePlanById
   }>(),
@@ -44,19 +45,7 @@ const prefillAmountCents = computed(() => {
 const appointmentDateLabel = computed(() => {
   const appointment = props.appointment
   if (!appointment) return null
-  try {
-    return new Intl.DateTimeFormat('fr-FR', {
-      timeZone: props.timeZone,
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    }).format(new Date(appointment.startAt))
-  } catch {
-    return null
-  }
+  return formatAppointmentDateTime(appointment.startAt, props.timeZone)
 })
 
 const machine = createManualPayment({

@@ -32,6 +32,7 @@ const PAGE = 'app/pages/provider/finance.vue'
 
 const FINANCE_COMPOSABLE = path.join(process.cwd(), 'app/features/finance/useProviderFinance.ts')
 const PAYMENTS_SERVICE = path.join(process.cwd(), 'app/features/payments/services/provider-payments.service.ts')
+const FLOW_MODAL = path.join(process.cwd(), 'app/components/organisms/ProviderManualPaymentFlowModal.vue')
 
 const STUBS = {
   UIcon: { name: 'UIcon', setup: () => () => Vue.h('i') },
@@ -170,7 +171,15 @@ test('finance.vue — la page transmet le filtre à la section et suit son évé
     stubs: STUBS,
     mocks: {
       [FINANCE_COMPOSABLE]: { useProviderFinance: async () => financeComposable() },
-      [PAYMENTS_SERVICE]: paymentsService
+      [PAYMENTS_SERVICE]: paymentsService,
+      // Le parcours de paiement manuel a son propre test
+      // (`provider-finance-manual-payment-entry.test.ts`) : ici seule la
+      // transmission du filtre est prouvée.
+      [FLOW_MODAL]: {
+        name: 'ProviderManualPaymentFlowModal',
+        props: ['open', 'consultationPricePlansById', 'timeZone'],
+        setup: () => () => Vue.h('div', { 'data-stub': 'ManualPaymentFlowModal' })
+      }
     },
     globals: {
       ...Vue,

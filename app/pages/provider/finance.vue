@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import ProviderPaymentsSection from '../../components/organisms/ProviderPaymentsSection.vue'
+import ProviderManualPaymentFlowModal from '../../components/organisms/ProviderManualPaymentFlowModal.vue'
 import { useProviderFinance } from '../../features/finance/useProviderFinance'
 import { resolvePendingFundsCard } from '../../features/finance/domain/finance-state'
 import { useProviderPayments } from '../../features/payments/useProviderPayments'
 import type { PaymentSourceFilter } from '../../features/payments/api/provider-payments.contract'
 import { useStripeLinks } from '../../features/stripe/useStripeLinks'
+import { getVatFranchise } from '../../features/vat-franchise/services/vat-franchise.service'
+import { listMyConsultationPricePlans } from '../../features/pricing/services/provider-consultation-pricing.service'
+import { buildConsultationPricePlanById, type ConsultationPricePlanById } from '../../features/calendar/presentation/appointment-pricing'
 
 definePageMeta({
   layout: 'provider',
@@ -27,6 +31,45 @@ const finance = await useProviderFinance()
 const paymentSource = ref<PaymentSourceFilter>(null)
 const payments = await useProviderPayments(paymentSource)
 const stripeLinks = useStripeLinks()
+
+// --- Paiement manuel d'une consultation (phs-7-web) -------------------------
+const vatFranchiseActive = ref(false)
+const consultationPricePlansById = ref<ConsultationPricePlanById>({})
+const manualPaymentOpen = ref(false)
+
+/**
+ * Franchise lue au montage et **fail-closed** : un GET en échec ou
+ * `active !== true` interdit l'action. L'API refuserait de toute façon en 422
+ * `VAT_FRANCHISE_NOT_DECLARED` — le bouton ne doit pas mener à ce refus.
+ */
+async function loadManualPaymentContext() {
+  vatFranchiseActive.value = false
+  try {
+    const state = await getVatFranchise()
+    vatFranchiseActive.value = state.active === true
+  } catch {
+    vatFranchiseActive.value = false
+  }
+  try {
+    consultationPricePlansById.value = buildConsultationPricePlanById(await listMyConsultationPricePlans())
+  } catch {
+    consultationPricePlansById.value = {}
+  }
+}
+
+function openManualPayment() {
+  if (!vatFranchiseActive.value) return
+  manualPaymentOpen.value = true
+}
+
+async function handleManualPaymentRecorded() {
+  // Le toast suit la réponse 200 : il ne dépend pas de la relecture ci-dessous.
+  manualPaymentOpen.value = false
+  toast.add({ title: 'Paiement enregistré', color: 'success' })
+  // `payments.refresh()` gère sa propre erreur dans la section : un échec de
+  // relecture ne dément pas un enregistrement qui a eu lieu.
+  await refreshPayments()
+}
 
 const uiState = computed(() => finance.uiState.value)
 
@@ -266,6 +309,7 @@ async function handleStripeReturnIfNeeded() {
 
 onMounted(() => {
   void handleStripeReturnIfNeeded()
+  void loadManualPaymentContext()
 })
 
 async function onRefresh() {
@@ -295,6 +339,18 @@ async function refreshPayments() {
     >
       <template #actions>
         <div class="flex flex-wrap items-center gap-2">
+          <UButton
+            v-if="vatFranchiseActive"
+            color="primary"
+            variant="soft"
+            @click="openManualPayment"
+          >
+            <UIcon
+              name="lucide:hand-coins"
+              class="mr-2 h-4 w-4"
+            />
+            Enregistrer un paiement
+          </UButton>
           <UButton
             :to="stripeLinks.paymentsUrl"
             target="_blank"
@@ -577,5 +633,14 @@ async function refreshPayments() {
         />
       </template>
     </template>
+
+    <!-- Paiement manuel d'une consultation (phs-7-web) -->
+    <ProviderManualPaymentFlowModal
+      :open="manualPaymentOpen"
+      :consultation-price-plans-by-id="consultationPricePlansById"
+      :time-zone="uiState?.timezone ?? 'Europe/Paris'"
+      @update:open="manualPaymentOpen = $event"
+      @recorded="handleManualPaymentRecorded"
+    />
   </div>
 </template>

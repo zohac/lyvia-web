@@ -73,7 +73,12 @@
           ref="paymentsSectionRef"
           :client-profile-id="clientProfileId"
           :timezone="timezoneLabel"
+          :consultations="unpaidConsultations"
+          :consultation-price-plans-by-id="consultationPricePlansById"
+          :can-collect="vatFranchiseActive"
+          :show-franchise-message="vatFranchiseState === 'inactive'"
           @cancelled="handlePaymentCancelled"
+          @collect="openPaymentFor"
         />
       </div>
 
@@ -183,6 +188,35 @@
               />
               Noter un paiement de programme
             </UButton>
+
+            <!-- Paiement manuel d'une consultation (phs-7-web) -->
+            <UButton
+              v-if="vatFranchiseActive && unpaidConsultations.length > 0"
+              variant="soft"
+              color="primary"
+              block
+              class="justify-start"
+              @click="openManualPayment"
+            >
+              <UIcon
+                name="lucide:hand-coins"
+                class="mr-2 h-4 w-4"
+              />
+              Enregistrer un paiement
+            </UButton>
+            <p
+              v-else-if="vatFranchiseActive"
+              class="px-1 text-xs text-[color:var(--color-text-muted)]"
+            >
+              Aucune consultation impayée à encaisser.
+            </p>
+            <p
+              v-else-if="vatFranchiseState === 'inactive'"
+              class="px-1 text-xs text-[color:var(--color-text-muted)]"
+            >
+              Déclarez votre franchise en base de TVA dans vos paramètres de paiement
+              pour encaisser un paiement manuel.
+            </p>
 
             <!-- US-7: Pause/Reactivate actions (pause allowed from any stage except paused) -->
             <UButton
@@ -445,6 +479,36 @@
       @recorded="handleProgramPaymentRecorded"
     />
 
+    <!-- Sélection de la consultation à encaisser (phs-7-web) -->
+    <UModal
+      :open="selectionModalOpen"
+      title="Choisir la consultation à encaisser"
+      @update:open="selectionModalOpen = $event"
+    >
+      <template #body>
+        <UnpaidConsultationList
+          :consultations="unpaidConsultations"
+          :can-collect="vatFranchiseActive"
+          :show-franchise-message="vatFranchiseState === 'inactive'"
+          :consultation-price-plans-by-id="consultationPricePlansById"
+          :time-zone="timezoneLabel"
+          title="Consultations impayées"
+          empty-label="Aucune consultation impayée à encaisser."
+          @collect="openPaymentFor"
+        />
+      </template>
+    </UModal>
+
+    <!-- Paiement manuel d'une consultation (phs-7-web) -->
+    <ProviderCalendarManualPaymentModal
+      :open="manualPaymentModalOpen"
+      :appointment="manualPaymentAppointment"
+      :time-zone="timezoneLabel"
+      :consultation-price-plans-by-id="consultationPricePlansById"
+      @update:open="closeManualPayment"
+      @recorded="handleManualPaymentRecorded"
+    />
+
     <!-- US-7: Pause confirmation modal -->
     <ClientPauseModal
       :open="pauseModalOpen"
@@ -484,6 +548,17 @@ import ProviderProgramManualPaymentModal from '../../../components/organisms/Pro
 import { getVatFranchise } from '../../../features/vat-franchise/services/vat-franchise.service'
 import { listMyPrograms } from '../../../features/programs/services/provider-programs.service'
 import type { ProgramResponse } from '../../../features/programs/api/programs.contract'
+import { listMyConsultationPricePlans } from '../../../features/pricing/services/provider-consultation-pricing.service'
+import { buildConsultationPricePlanById, type ConsultationPricePlanById } from '../../../features/calendar/presentation/appointment-pricing'
+import type { RecordManualPaymentResponse } from '../../../features/manual-payments/api/manual-payment.contract'
+import { setAppointmentPaymentStatus } from '../../../features/manual-payments/domain/appointment-payment-status'
+import {
+  selectUnpaidConsultations,
+  toManualPaymentAppointment,
+  type ManualPaymentAppointment
+} from '../../../features/manual-payments/domain/unpaid-consultations'
+import ProviderCalendarManualPaymentModal from '../../../components/organisms/ProviderCalendarManualPaymentModal.vue'
+import UnpaidConsultationList from '../../../components/molecules/UnpaidConsultationList.vue'
 
 definePageMeta({
   layout: 'provider',
@@ -506,20 +581,35 @@ const { pending, errorMessage, detail, refresh } = await useProviderClientDetail
 const toast = useToast()
 
 // --- Paiement manuel d'un programme (phs-5-web) -----------------------------
-const vatFranchiseActive = ref(false)
+/**
+ * Tri-état : `unknown` pendant la lecture du GET de franchise, puis `active`
+ * ou `inactive`. Les actions restent fail-closed dans les deux états
+ * non-`active` ; seule la phrase explicative dépend d'un état CONNU et inactif
+ * (sinon elle flasherait chez une praticienne qui a déclaré sa franchise).
+ */
+const vatFranchiseState = ref<'unknown' | 'active' | 'inactive'>('unknown')
+const vatFranchiseActive = computed(() => vatFranchiseState.value === 'active')
 const providerPrograms = ref<ProgramResponse[]>([])
 const programPaymentModalOpen = ref(false)
 const appointmentsSectionRef = ref<InstanceType<typeof ClientAppointmentHistorySection> | null>(null)
 const subscriptionsSectionRef = ref<InstanceType<typeof ClientSubscriptionsSection> | null>(null)
 const paymentsSectionRef = ref<InstanceType<typeof ClientPaymentHistorySection> | null>(null)
 
-async function loadProgramPaymentContext() {
-  vatFranchiseActive.value = false
+// --- Paiement manuel d'une consultation (phs-7-web) -------------------------
+const consultationPricePlansById = ref<ConsultationPricePlanById>({})
+const manualPaymentModalOpen = ref(false)
+const manualPaymentAppointment = ref<ManualPaymentAppointment | null>(null)
+const selectionModalOpen = ref(false)
+
+async function loadManualPaymentContext() {
+  vatFranchiseState.value = 'unknown'
   try {
     const state = await getVatFranchise()
-    vatFranchiseActive.value = state.active === true
+    vatFranchiseState.value = state.active === true ? 'active' : 'inactive'
   } catch {
-    vatFranchiseActive.value = false
+    // Échec de lecture : reste `unknown` — aucune action (fail-closed) et
+    // aucune phrase qui affirmerait une franchise non déclarée.
+    vatFranchiseState.value = 'unknown'
   }
   try {
     const response = await listMyPrograms()
@@ -527,11 +617,76 @@ async function loadProgramPaymentContext() {
   } catch {
     providerPrograms.value = []
   }
+  try {
+    // Les tarifs pré-remplissent le montant de la modale : ils sont chargés une
+    // fois, comme le fait le calendrier (`buildConsultationPricePlanById` est
+    // désormais partagé). Un échec laisse l'index vide — la modale laisse alors
+    // le montant vide, jamais un montant inventé.
+    consultationPricePlansById.value = buildConsultationPricePlanById(await listMyConsultationPricePlans())
+  } catch {
+    consultationPricePlansById.value = {}
+  }
 }
 
 onMounted(() => {
-  loadProgramPaymentContext()
+  loadManualPaymentContext()
 })
+
+/**
+ * Les consultations à encaisser de cette cliente : `type === 'consultation'`,
+ * `status === 'scheduled'`, `paymentStatus === 'unpaid'`. Une seule définition
+ * (`selectUnpaidConsultations`), partagée avec Finance et la carte Paiements.
+ */
+const unpaidConsultations = computed<ManualPaymentAppointment[]>(() => {
+  const detailValue = detail.value
+  if (!detailValue) return []
+  return selectUnpaidConsultations(detailValue.appointments)
+    .map(appointment => toManualPaymentAppointment(appointment, detailValue.client))
+})
+
+function openManualPayment() {
+  if (!vatFranchiseActive.value) return
+  if (unpaidConsultations.value.length === 0) return
+  if (unpaidConsultations.value.length === 1) {
+    const [only] = unpaidConsultations.value
+    if (only) openPaymentFor(only)
+    return
+  }
+  selectionModalOpen.value = true
+}
+
+function openPaymentFor(appointment: ManualPaymentAppointment) {
+  // Fail-closed : sans franchise active, l'API refuserait en 422. La liste
+  // reste visible sans bouton, cette garde couvre un appel direct.
+  if (!vatFranchiseActive.value) return
+  selectionModalOpen.value = false
+  manualPaymentAppointment.value = appointment
+  manualPaymentModalOpen.value = true
+}
+
+function closeManualPayment(value: boolean) {
+  manualPaymentModalOpen.value = value
+  if (!value) manualPaymentAppointment.value = null
+}
+
+async function handleManualPaymentRecorded(payload: {
+  appointmentId: string
+  response: RecordManualPaymentResponse
+}) {
+  // Succès lu sur la réponse 200 (`recorded`), jamais sur une relecture. La
+  // séance passe `paid` localement : la ligne « À encaisser » disparaît sans
+  // refetch, puis les deux sections se relisent elles-mêmes.
+  manualPaymentModalOpen.value = false
+  manualPaymentAppointment.value = null
+  toast.add({ title: 'Paiement enregistré', color: 'success' })
+
+  if (detail.value) {
+    setAppointmentPaymentStatus(detail.value.appointments, payload.appointmentId, 'paid')
+  }
+
+  await appointmentsSectionRef.value?.reload?.()
+  await paymentsSectionRef.value?.reload?.()
+}
 
 function openProgramPaymentModal() {
   if (!vatFranchiseActive.value) return
@@ -569,6 +724,12 @@ async function handlePaymentCancelled(payload: { appointmentId: string | null })
   }
   // Paiement d'une séance : l'API la repasse « impayée ». La liste des
   // rendez-vous doit le dire, sinon la séance garde sa pastille « Payé ».
+  // L'écriture locale annule aussi le `paid` posé par un encaissement manuel :
+  // sans elle, « À encaisser » ne reverrait pas la séance avant un rechargement
+  // complet.
+  if (detail.value) {
+    setAppointmentPaymentStatus(detail.value.appointments, payload.appointmentId, 'unpaid')
+  }
   toast.add({ title: 'Paiement annulé', color: 'success' })
   await appointmentsSectionRef.value?.reload?.()
   // La ligne de paiement s'est déjà marquée « annulé » dans la section : pas de

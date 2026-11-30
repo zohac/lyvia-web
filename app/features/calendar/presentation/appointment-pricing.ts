@@ -1,7 +1,27 @@
 import type { ProviderAppointmentListItem } from '../api/calendar.contract'
-import type { ConsultationPricePlan } from '../../consultation/api/consultation.contract'
+import type { ConsultationPricePlan, ListConsultationPricePlansResponse } from '../../consultation/api/consultation.contract'
 
 export type ConsultationPricePlanById = Record<string, ConsultationPricePlan>
+
+/**
+ * Index `pricePlanId → tarif`, construit depuis la réponse de
+ * `GET /provider/pricing/consultations`.
+ *
+ * Il vit ici, à côté du type qu'il produit, parce que trois surfaces en ont
+ * besoin : le calendrier (`useProviderCalendar`), la fiche cliente et Finance
+ * (`phs-7-web`). Le constructeur était privé au calendrier ; les copies
+ * auraient divergé au premier changement de forme de la réponse.
+ */
+export function buildConsultationPricePlanById(
+  response: ListConsultationPricePlansResponse | null
+): ConsultationPricePlanById {
+  if (!response) return {}
+  const output: ConsultationPricePlanById = {}
+  for (const plan of response.plans) {
+    output[plan.id] = plan
+  }
+  return output
+}
 
 export type ConsultationPricingDisplay = {
   label: string | null
