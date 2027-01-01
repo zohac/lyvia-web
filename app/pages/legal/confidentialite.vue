@@ -19,7 +19,8 @@ const seoDescription = computed(() => isCustomDomain.value
 
 useLegalPageSeo({
   pageTitle: 'Politique de confidentialité',
-  description: seoDescription.value,
+  siteName: siteDisplayName,
+  description: seoDescription,
   path: '/legal/confidentialite'
 })
 </script>
