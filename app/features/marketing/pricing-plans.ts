@@ -24,7 +24,7 @@ export interface PricingPlan {
   audience: string
   /** Prix principal, texte HTML réel (jamais image/SVG). */
   priceLabel: string
-  /** Suffixe de prix optionnel (ancrage « puis 99 € / mois » pour le Premium). */
+  /** Précision optionnelle sous le prix. */
   priceSuffix?: string
   /** Ligne clé mise en avant sous le prix. */
   keyLine: string
@@ -34,22 +34,19 @@ export interface PricingPlan {
   ctaLabel: string
   /** Carte mise en avant visuellement. */
   featured: boolean
-  /** Badge optionnel (« Tarif fondateur »). */
+  /** Badge optionnel, posé au-dessus de la carte. */
   badge?: string
 }
 
 export const PRICING_HEADING = 'Nos tarifs, sans surprise'
 
 /**
- * Chapô — révisé en code review du 2026-07-22.
- * La version d'origine promettait « le tarif fondateur » au-dessus des DEUX cartes
- * alors que seul le Premium porte un delta 49 → 99 €. Lecture la plus probable côté
- * prospect : « 29 € est aussi un tarif fondateur, donc il augmentera — mais vers quoi ? ».
- * Un futur prix non borné inquiète davantage qu'un futur prix élevé. Décision Simon :
- * 29 € est stable → on le dit, et le tarif fondateur est explicitement scopé Premium.
+ * Chapô — hotfix-31 (décision Simon 2027-01-01) : Premium est à 49 € sans palier, comme
+ * Essentiel à 29 €. Le « tarif fondateur » (49 € la première année, puis 99 €) n'existe plus.
+ * Dire « sans palier » pour les deux : un futur prix non borné inquiète la lectrice.
  */
 export const PRICING_CHAPO
-  = 'Un abonnement, 0 % de commission, sans engagement. Essentiel est à 29 € / mois, sans palier. Le tarif fondateur — Premium à 49 € au lieu de 99 € — est réservé aux inscrites d\'aujourd\'hui, sur toute leur première année.'
+  = 'Un abonnement, 0 % de commission, sans engagement. Essentiel est à 29 € / mois et Premium à 49 € / mois, sans palier.'
 
 /** Bandeau de réassurance sous les 2 cartes (triple réassurance concurrentielle). */
 export const PRICING_REASSURANCE = '0 % de commission · Sans engagement · Sans frais d\'installation'
@@ -90,11 +87,7 @@ export const PRICING_PLANS: PricingPlan[] = [
     id: 'premium',
     name: 'Premium',
     audience: 'Pour une présence professionnelle complète.',
-    priceLabel: '49 € TTC / mois la 1ʳᵉ année',
-    // Spec §2.2 exigeait un cadrage « verrouillé pour les inscrites beta », PAS « ça va
-    // augmenter ». Le « puis 99 € / mois » nu, rendu en légende grise, ne disait qu'une
-    // chose : le prix va doubler. Mêmes faits, sentiment inverse.
-    priceSuffix: 'Ensuite 99 € / mois. Votre première année reste à 49 €.',
+    priceLabel: '49 € TTC / mois',
     keyLine: 'Votre nom de domaine, votre marque — sans logo Keova. 0 % de commission.',
     bullets: [
       'Tout Essentiel, plus votre domaine propre',
@@ -102,7 +95,6 @@ export const PRICING_PLANS: PricingPlan[] = [
       'Mise en ligne accompagnée — nous configurons votre espace avec vous'
     ],
     ctaLabel: 'Demander un accès',
-    featured: true,
-    badge: 'Tarif fondateur'
+    featured: true
   }
 ]
