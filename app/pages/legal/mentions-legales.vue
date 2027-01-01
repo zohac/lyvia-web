@@ -19,7 +19,8 @@ const seoDescription = computed(() => isCustomDomain.value
 
 useLegalPageSeo({
   pageTitle: 'Mentions légales',
-  description: seoDescription.value,
+  siteName: siteDisplayName,
+  description: seoDescription,
   path: '/legal/mentions-legales'
 })
 </script>
