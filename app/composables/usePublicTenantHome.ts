@@ -1,10 +1,13 @@
 import type { PublicTenantResponse } from '~/features/onboarding/api/onboarding.contract'
 import { apiFetch } from '~/services/api/apiFetch'
+import { createApiUnavailableError, isApiUnavailable } from '~/features/public/tenant-error'
 
 /**
  * Shared composable for fetching the tenant on the home page.
  * Used by both index.vue and useGlobalSchemaOrg.ts to avoid
  * duplicate useAsyncData keys with different handlers.
+ *
+ * `data` vaut `null` quand il n'y a pas de praticienne ; `error` est posé en plus quand l'API ne répond pas.
  */
 export function usePublicTenantHome() {
   const route = useRoute()
@@ -21,7 +24,8 @@ export function usePublicTenantHome() {
         query: isPreview ? { preview: 'true' } : undefined,
         withAuth: isPreview
       })
-    } catch {
+    } catch (err: unknown) {
+      if (isApiUnavailable(err)) throw createApiUnavailableError()
       return null
     }
   }, { default: () => null, server: !isPreview })

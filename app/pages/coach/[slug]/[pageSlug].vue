@@ -13,6 +13,7 @@ import { ApiFetchError } from '~/services/api/api-error'
 import { apiFetch } from '~/services/api/apiFetch'
 import { usePublicPagesMenu } from '~/composables/usePublicPagesMenu'
 import { usePublicTenant } from '~/composables/usePublicTenant'
+import { createMissingTenantError } from '~/features/public/tenant-error'
 import { setPublicHeader } from '~/features/public/state/public-header.state'
 import PageBlockRenderer, { type ContentBlock } from '~/components/molecules/PageBlockRenderer.vue'
 import { DOCK_CLEARANCE_CLASSES } from '~/features/pages/domain/dock-clearance'
@@ -48,10 +49,10 @@ if (!providerSlug.value || !pageSlug.value) {
 
 // Load tenant profile on platform — source unique partagée avec usePublicHeaderInit
 // (qui le seme avant le rendu du footer pour éviter un mismatch d'hydratation).
-const { data: tenant } = await usePublicTenant(providerSlug.value)
+const { data: tenant, error: tenantError } = await usePublicTenant(providerSlug.value)
 
 if (!tenant.value) {
-  throw createError({ statusCode: 404, statusMessage: 'Coach introuvable', fatal: true })
+  throw createMissingTenantError(tenantError.value, { fatal: true })
 }
 
 useBrandColorInjection()

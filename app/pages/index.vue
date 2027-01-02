@@ -7,6 +7,7 @@ import { useCoachSchemaOrg } from '~/features/seo/useCoachSchemaOrg'
 import { useGlobalSchemaOrg } from '~/features/seo/useGlobalSchemaOrg'
 import { usePageTracking } from '~/features/analytics/usePageTracking'
 import { usePublicTenantHome } from '~/composables/usePublicTenantHome'
+import { createMissingTenantError } from '~/features/public/tenant-error'
 import CoachPublicPageTemplate from '~/components/templates/CoachPublicPageTemplate.vue'
 import CoachUnavailableTemplate from '~/components/templates/CoachUnavailableTemplate.vue'
 import CoachWaitingTemplate from '~/components/templates/CoachWaitingTemplate.vue'
@@ -40,7 +41,7 @@ const route = useRoute()
 const isPreview = computed(() => route.query.preview === 'true' || route.query.preview === '1')
 
 // Shared composable — same key+handler as useGlobalSchemaOrg (no duplicate key warning)
-const { data: tenant, status: tenantStatus } = await usePublicTenantHome()
+const { data: tenant, status: tenantStatus, error: tenantError } = await usePublicTenantHome()
 
 const menuPages = ref<PublicPageMenuItem[]>([])
 if (!isPlatformDomain.value) {
@@ -49,7 +50,7 @@ if (!isPlatformDomain.value) {
 }
 
 if (!isPlatformDomain.value && !tenant.value && !isPreview.value) {
-  throw createError({ statusCode: 404, statusMessage: 'Coach introuvable' })
+  throw createMissingTenantError(tenantError.value)
 }
 
 if (isPreview.value) {
@@ -62,7 +63,7 @@ if (isPreview.value) {
   if (!isPlatformDomain.value && import.meta.client) {
     watch([tenantStatus, tenant], ([status, t]) => {
       if (status !== 'pending' && !t) {
-        showError(createError({ statusCode: 404, statusMessage: 'Coach introuvable' }))
+        showError(createMissingTenantError(tenantError.value))
       }
     })
   }
