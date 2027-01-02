@@ -88,6 +88,7 @@ useSeoMeta({
   ogTitle: () => seo.value?.title ?? `Appel découverte | ${brandName.value}`,
   ogDescription: () => seo.value?.description ?? `Prenez rendez-vous avec ${brandName.value} pour une séance découverte gratuite`,
   ogImage: () => seo.value?.ogImageUrl || null,
+  ogSiteName: () => brandName.value,
   ogUrl: () => canonicalHref.value,
   ogType: 'website',
   twitterCard: 'summary_large_image'
