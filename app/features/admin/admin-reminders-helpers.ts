@@ -10,7 +10,8 @@ const JOB_LABELS: Record<string, string> = {
   free_followup_h2: 'Suivi offert · H−2',
   program_session_j1: 'Séance de programme · J−1',
   program_session_h2: 'Séance de programme · H−2',
-  activation: 'Activation du compte · J+1'
+  activation: 'Activation du compte · J+1',
+  failed_emails: 'Relance des emails en échec'
 }
 
 const STATUS_LABELS: Record<ReminderStatus, string> = {
