@@ -80,7 +80,7 @@ const features = [
 const faqItems: AccordionItem[] = [
   {
     label: 'Combien coûte Keova\u00A0?',
-    content: 'Essentiel est à 29 € TTC/mois, sans palier. Premium est à 49 € TTC/mois la première année, puis 99 €/mois — et les inscrites d\'aujourd\'hui gardent ce tarif fondateur sur toute leur première année. Dans les deux cas : 0 % de commission, sans engagement, sans frais d\'installation.',
+    content: 'Essentiel est à 29 € TTC/mois et Premium à 49 € TTC/mois, sans palier. Dans les deux cas : 0 % de commission, sans engagement, sans frais d\'installation.',
     value: 'faq-1'
   },
   {
@@ -1034,8 +1034,7 @@ function scrollTo(id: string) {
         <!-- P.S. V5 -->
         <p class="mx-auto mt-10 max-w-lg text-left text-sm leading-relaxed text-[var(--color-crepuscule-300)]">
           <strong class="text-[var(--color-sunset-300)]">P.S.</strong> — Les places en bêta sont limitées : c'est ce qui nous permet d'accompagner chaque praticienne de près.
-          Les inscrites d'aujourd'hui gardent le tarif fondateur Premium — 49 € au lieu de 99 € — sur toute leur première année,
-          et un seul accès pour votre site, votre agenda et vos paiements.
+          Un seul accès réunit votre site, votre agenda et vos paiements.
           Demander un accès ne vous engage à rien : nous faisons connaissance, puis vous décidez.
         </p>
       </div>
