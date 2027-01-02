@@ -62,7 +62,7 @@ const { reveal, isReady } = useScrollReveal()
               : 'border border-[var(--color-crepuscule-200)] bg-[color:var(--color-surface-card)] shadow-sm'
           ]"
         >
-          <!-- Badge Tarif fondateur (plan mis en avant) -->
+          <!-- Badge optionnel -->
           <span
             v-if="plan.badge"
             class="absolute -top-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-gradient-to-r from-[var(--color-brand-primary)] to-[var(--color-brand-accent)] px-4 py-1 text-xs font-bold uppercase tracking-wider text-white shadow-md"

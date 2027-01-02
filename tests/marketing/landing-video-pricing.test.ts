@@ -80,18 +80,29 @@ describe('0-35 — Pricing plans data (AC-3, AC-4, spec §2.2)', () => {
     ])
   })
 
-  test('Premium : 49 € TTC 1ʳᵉ année, suffixe cadré « verrouillé », badge Tarif fondateur', () => {
+  test('Premium : 49 € TTC / mois, sans palier, sans badge (hotfix-31)', () => {
     const premium = PRICING_PLANS[1]!
-    assert.equal(premium.priceLabel, '49 € TTC / mois la 1ʳᵉ année')
+    assert.equal(premium.priceLabel, '49 € TTC / mois')
+    assert.equal(premium.priceSuffix, undefined)
     assert.equal(premium.audience, 'Pour une présence professionnelle complète.')
     assert.equal(premium.featured, true)
-    assert.equal(premium.badge, 'Tarif fondateur')
+    assert.equal(premium.badge, undefined)
     assert.equal(premium.ctaLabel, 'Demander un accès')
     assert.match(premium.keyLine, /sans logo Keova/)
-    // Spec §2.2 : cadrer « verrouillé pour les inscrites beta », pas « ça va augmenter ».
-    // Un « puis 99 € / mois » nu se lit comme une menace, pas comme une affaire.
-    assert.match(premium.priceSuffix!, /99 €/, 'l\'ancrage 99 € reste visible')
-    assert.match(premium.priceSuffix!, /reste à 49 €/, 'le tarif de la 1ʳᵉ année est cadré comme verrouillé')
+  })
+
+  test('hotfix-31 : ni hausse à 99 €, ni tarif fondateur, ni « première année » sur la landing', () => {
+    // Décision Simon 2027-01-01 : 49 € est le prix de Premium, pas un prix de départ.
+    for (const relPath of [PLANS_PATH, LANDING_PATH, PRICING_PATH]) {
+      // Le code seul : les commentaires racontent légitimement l'ancien prix.
+      const code = read(relPath)
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/^\s*\/\/.*$/gm, '')
+      assert.doesNotMatch(code, /\b99\s*(?:€|&nbsp;|&euro;)/, `${relPath} annonce encore 99 €`)
+      assert.doesNotMatch(code, /tarif fondateur/i, `${relPath} parle encore d'un tarif fondateur`)
+      assert.doesNotMatch(code, /(?:première|1ʳᵉ) année/i, `${relPath} limite encore un prix à la première année`)
+    }
   })
 
   test('AC-4 : aucun plan Fondatrice, Découverte, ni mention de commission perçue', () => {
@@ -110,7 +121,7 @@ describe('0-35 — Pricing plans data (AC-3, AC-4, spec §2.2)', () => {
     assert.equal(PRICING_HEADING, 'Nos tarifs, sans surprise')
     assert.equal(
       PRICING_CHAPO,
-      'Un abonnement, 0 % de commission, sans engagement. Essentiel est à 29 € / mois, sans palier. Le tarif fondateur — Premium à 49 € au lieu de 99 € — est réservé aux inscrites d\'aujourd\'hui, sur toute leur première année.'
+      'Un abonnement, 0 % de commission, sans engagement. Essentiel est à 29 € / mois et Premium à 49 € / mois, sans palier.'
     )
     assert.equal(PRICING_REASSURANCE, '0 % de commission · Sans engagement · Sans frais d\'installation')
     assert.equal(
@@ -119,11 +130,9 @@ describe('0-35 — Pricing plans data (AC-3, AC-4, spec §2.2)', () => {
     )
   })
 
-  test('le chapô scope le tarif fondateur au Premium (pas de promesse floue aux 2 cartes)', () => {
-    // Une lectrice Essentiel ne doit pas croire qu'elle verrouille une remise inexistante,
-    // ni craindre que 29 € augmente vers un montant non borné.
-    assert.match(PRICING_CHAPO, /Essentiel est à 29 € \/ mois, sans palier/)
-    assert.match(PRICING_CHAPO, /Premium à 49 € au lieu de 99 €/)
+  test('le chapô annonce les deux prix sans palier', () => {
+    // Ni l'une ni l'autre des lectrices ne doit craindre une hausse non annoncée.
+    assert.match(PRICING_CHAPO, /Essentiel est à 29 € \/ mois et Premium à 49 € \/ mois, sans palier/)
   })
 
   test('la micro-copy n\'évoque plus « sans carte bancaire » sous une grille payante', () => {
@@ -379,7 +388,7 @@ describe('0-35 — MarketingLandingB2B.vue wiring (AC-1, AC-3, AC-5, AC-10)', ()
     const faqAnswer = src.slice(src.indexOf('value: \'faq-1\'') - 700, src.indexOf('value: \'faq-1\''))
     // Les montants vivent dans PRICING_PLANS ; la réponse FAQ les redit en dur.
     // Sans ce test, les deux peuvent diverger avec la suite au vert.
-    for (const amount of ['29 €', '49 €', '99 €']) {
+    for (const amount of ['29 €', '49 €']) {
       assert.ok(faqAnswer.includes(amount), `la FAQ doit mentionner ${amount}`)
     }
     assert.ok(
@@ -387,8 +396,8 @@ describe('0-35 — MarketingLandingB2B.vue wiring (AC-1, AC-3, AC-5, AC-10)', ()
       'la carte Essentiel doit porter le même montant que la FAQ'
     )
     assert.ok(
-      PRICING_PLANS[1]!.priceLabel.includes('49 €') && PRICING_PLANS[1]!.priceSuffix!.includes('99 €'),
-      'la carte Premium doit porter les mêmes montants que la FAQ'
+      PRICING_PLANS[1]!.priceLabel.includes('49 €'),
+      'la carte Premium doit porter le même montant que la FAQ'
     )
   })
 
