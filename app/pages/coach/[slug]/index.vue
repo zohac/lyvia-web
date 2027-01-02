@@ -2,6 +2,7 @@
 import type { PublicTenantResponse } from '~/features/onboarding/api/onboarding.contract'
 import type { PublicProviderProfile } from '~/features/seo/api/public-provider-profile.contract'
 import { usePublicTenant } from '~/composables/usePublicTenant'
+import { createMissingTenantError } from '~/features/public/tenant-error'
 import { usePublicSeo } from '~/features/seo/usePublicSeo'
 import { useCoachSchemaOrg } from '~/features/seo/useCoachSchemaOrg'
 import { resolveOgImageStrategy } from '~/features/seo/og-image-helpers'
@@ -34,10 +35,10 @@ if (!slug.value) {
 
 const isPreview = computed(() => route.query.preview === 'true' || route.query.preview === '1')
 
-const { data: tenant, status: tenantStatus } = await usePublicTenant(slug.value, isPreview.value)
+const { data: tenant, status: tenantStatus, error: tenantError } = await usePublicTenant(slug.value, isPreview.value)
 
 if (!isPreview.value && !tenant.value) {
-  throw createError({ statusCode: 404, statusMessage: 'Coach introuvable' })
+  throw createMissingTenantError(tenantError.value)
 }
 
 const { menuPages } = await usePublicPagesMenu(slug.value)
@@ -52,7 +53,7 @@ if (isPreview.value) {
   if (import.meta.client) {
     watch([tenantStatus, tenant], ([status, t]) => {
       if (status !== 'pending' && !t) {
-        showError(createError({ statusCode: 404, statusMessage: 'Coach introuvable' }))
+        showError(createMissingTenantError(tenantError.value))
       }
     })
   }

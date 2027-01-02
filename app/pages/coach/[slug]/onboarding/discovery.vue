@@ -19,6 +19,7 @@ import { resolveCanonical } from '~/features/seo/resolveCanonical'
 import { buildBookingBreadcrumbs } from '~/features/seo/breadcrumb-helpers'
 import { setPublicHeader } from '~/features/public/state/public-header.state'
 import { usePublicTenant } from '~/composables/usePublicTenant'
+import { createMissingTenantError } from '~/features/public/tenant-error'
 import { usePublicProviderProfile } from '~/composables/usePublicProviderProfile'
 import DiscoveryBookingWizard from '~/components/organisms/DiscoveryBookingWizard.vue'
 import CoachUnavailableTemplate from '~/components/templates/CoachUnavailableTemplate.vue'
@@ -31,10 +32,10 @@ const route = useRoute()
 const origin = useRequestURL().origin
 const slug = computed(() => String(route.params.slug ?? '').trim())
 
-const { data: tenant } = await usePublicTenant(slug.value)
+const { data: tenant, error: tenantError } = await usePublicTenant(slug.value)
 
 if (!tenant.value) {
-  throw createError({ statusCode: 404, statusMessage: 'Coach introuvable' })
+  throw createMissingTenantError(tenantError.value)
 }
 
 const providerId = computed(() => tenant.value?.providerId)
