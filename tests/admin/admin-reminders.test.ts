@@ -143,3 +143,8 @@ test('consultation reminder job is labelled J−2, discovery stays J−1 (em-1)'
   assert.equal(reminderJobLabel('discovery_j1'), 'Appel découverte · J−1')
   assert.equal(reminderJobLabel('consultation_h2'), 'Consultation · H−2')
 })
+
+// hotfix-34 — without its label, the screen shows the raw key of the job.
+test('the retry of failed emails has a label (hotfix-34)', () => {
+  assert.equal(reminderJobLabel('failed_emails'), 'Relance des emails en échec')
+})
